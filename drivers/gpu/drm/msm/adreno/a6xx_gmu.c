@@ -1184,17 +1184,19 @@ static void a6xx_gmu_set_initial_freq(struct msm_gpu *gpu, struct a6xx_gmu *gmu)
 	dev_pm_opp_put(gpu_opp);
 }
 
-static void a6xx_gmu_set_initial_bw(struct msm_gpu *gpu, struct a6xx_gmu *gmu)
+static int a6xx_gmu_set_initial_bw(struct msm_gpu *gpu, struct a6xx_gmu *gmu)
 {
 	struct dev_pm_opp *gpu_opp;
 	unsigned long gpu_freq = gmu->gpu_freqs[gmu->current_perf_index];
+	int ret;
 
 	gpu_opp = dev_pm_opp_find_freq_exact(&gpu->pdev->dev, gpu_freq, true);
 	if (IS_ERR(gpu_opp))
-		return;
+		return PTR_ERR(gpu_opp);
 
-	dev_pm_opp_set_opp(&gpu->pdev->dev, gpu_opp);
+	ret = dev_pm_opp_set_opp(&gpu->pdev->dev, gpu_opp);
 	dev_pm_opp_put(gpu_opp);
+	return ret;
 }
 
 static int a6xx_gmu_secure_init(struct a6xx_gpu *a6xx_gpu)
@@ -1339,7 +1341,9 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	a8xx_gpu_get_slice_info(gpu);
 
 	/* Set the bus quota to a reasonable value for boot */
-	a6xx_gmu_set_initial_bw(gpu, gmu);
+	ret = a6xx_gmu_set_initial_bw(gpu, gmu);
+	if (ret)
+		goto disable_clk;
 
 	/* Enable the GMU interrupt */
 	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_CLR, ~0);
