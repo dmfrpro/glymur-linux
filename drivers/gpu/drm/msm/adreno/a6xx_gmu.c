@@ -1278,7 +1278,7 @@ static int a6xx_gmu_gxpd_get(struct a6xx_gmu *gmu)
 	 * anything but it will make sure that the refcounting is correct in
 	 * case we need to bring down the GX after a GMU failure
 	 */
-	return pm_runtime_get_sync(gmu->gxpd);
+	return pm_runtime_resume_and_get(gmu->gxpd);
 }
 
 static int a6xx_gmu_gxpd_put(struct a6xx_gmu *gmu)
@@ -1321,9 +1321,13 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	gmu->hung = false;
 
 	/* Turn on the resources */
-	pm_runtime_get_sync(gmu->dev);
+	ret = pm_runtime_resume_and_get(gmu->dev);
+	if (ret < 0)
+		return ret;
 
-	a6xx_gmu_gxpd_get(gmu);
+	ret = a6xx_gmu_gxpd_get(gmu);
+	if (ret < 0)
+		goto gmu_put;
 
 	/* Use a known rate to bring up the GMU */
 	clk_set_rate(gmu->core_clk, 200000000);
@@ -1393,7 +1397,7 @@ disable_clk:
 	clk_bulk_disable_unprepare(gmu->nr_clocks, gmu->clocks);
 rpm_put:
 	a6xx_gmu_gxpd_put(gmu);
-
+gmu_put:
 	pm_runtime_put(gmu->dev);
 
 	return ret;
