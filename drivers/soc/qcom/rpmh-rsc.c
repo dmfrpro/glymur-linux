@@ -664,8 +664,8 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 
 	/* A missing acknowledgment must not block every subsequent voter. */
 	time_left = wait_event_lock_irq_timeout(drv->tcs_wait,
-			    (tcs_id = claim_tcs_for_req(drv, tcs, msg)) >= 0,
-			    drv->lock, msecs_to_jiffies(10000));
+						(tcs_id = claim_tcs_for_req(drv, tcs, msg)) >= 0,
+						drv->lock, msecs_to_jiffies(10000));
 	if (!time_left) {
 		spin_unlock_irq(&drv->lock);
 		dev_err(drv->dev, "TCS unavailable for RPMh address %#x\n",
