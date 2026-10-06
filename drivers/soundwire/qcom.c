@@ -1492,8 +1492,10 @@ static int qcom_swrm_startup(struct snd_pcm_substream *substream,
 			     struct snd_soc_dai *dai)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dai->dev);
+	bool recovery_retried = false;
 	int ret;
 
+retry:
 	if (atomic_read(&ctrl->recovery_pending)) {
 		/* Startup can be called while another controller still probes. */
 		if (!mutex_trylock(&qcom_swrm_probe_recovery_lock))
@@ -1518,6 +1520,20 @@ static int qcom_swrm_startup(struct snd_pcm_substream *substream,
 				    __func__, ret);
 		pm_runtime_put_noidle(ctrl->dev);
 		goto unlock;
+	}
+
+	/* Resume can queue clash recovery after the pre-resume check. */
+	synchronize_irq(ctrl->irq);
+	if (atomic_read(&ctrl->recovery_pending)) {
+		pm_runtime_mark_last_busy(ctrl->dev);
+		pm_runtime_put_autosuspend(ctrl->dev);
+		mutex_unlock(&ctrl->recovery_lock);
+
+		/* The worker needs recovery_lock; wait only after releasing it. */
+		if (recovery_retried)
+			return -EIO;
+		recovery_retried = true;
+		goto retry;
 	}
 
 	ctrl->active_streams++;
