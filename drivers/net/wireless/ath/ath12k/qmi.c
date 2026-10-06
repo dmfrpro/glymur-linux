@@ -15,6 +15,7 @@
 #include <linux/ioport.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/sizes.h>
+#include <linux/limits.h>
 
 #define SLEEP_CLOCK_SELECT_INTERNAL_BIT	0x02
 #define HOST_CSTATE_BIT			0x04
@@ -2657,6 +2658,9 @@ static int ath12k_qmi_alloc_chunk(struct ath12k_base *ab,
 	size_t size;
 	void *vaddr;
 
+	if (chunk->size > U32_MAX - (SZ_64K - PAGE_SIZE))
+		return -EOVERFLOW;
+
 	/* Firmware reloads in recovery/resume.
 	 * In such cases, no need to allocate memory for FW again.
 	 */
@@ -2689,7 +2693,7 @@ static int ath12k_qmi_alloc_chunk(struct ath12k_base *ab,
 	if (vaddr && !IS_ALIGNED(paddr, SZ_64K)) {
 		dma_free_coherent(ab->dev, size, vaddr, paddr);
 
-		size = chunk->size + SZ_64K - PAGE_SIZE;
+		size = (size_t)chunk->size + SZ_64K - PAGE_SIZE;
 		vaddr = dma_alloc_coherent(ab->dev, size, &paddr,
 					   GFP_KERNEL | __GFP_NOWARN);
 	}
