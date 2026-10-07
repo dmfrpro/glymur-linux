@@ -1572,6 +1572,7 @@ static int a6xx_gmu_memory_alloc(struct a6xx_gmu *gmu, struct a6xx_gmu_bo *bo,
 {
 	struct a6xx_gpu *a6xx_gpu = container_of(gmu, struct a6xx_gpu, gmu);
 	struct drm_device *dev = a6xx_gpu->base.base.dev;
+	struct drm_gem_object *obj;
 	uint32_t flags = MSM_BO_WC;
 	u64 range_start, range_end;
 	int ret;
@@ -1589,23 +1590,32 @@ static int a6xx_gmu_memory_alloc(struct a6xx_gmu *gmu, struct a6xx_gmu_bo *bo,
 		flags |= MSM_BO_MAP_PRIV;
 	}
 
-	bo->obj = msm_gem_new(dev, size, flags, NULL);
-	if (IS_ERR(bo->obj))
-		return PTR_ERR(bo->obj);
+	obj = msm_gem_new(dev, size, flags, NULL);
+	if (IS_ERR(obj))
+		return PTR_ERR(obj);
 
-	ret = msm_gem_get_and_pin_iova_range(bo->obj, gmu->vm, &bo->iova,
+	ret = msm_gem_get_and_pin_iova_range(obj, gmu->vm, &bo->iova,
 					     range_start, range_end);
-	if (ret) {
-		drm_gem_object_put(bo->obj);
-		return ret;
+	if (ret)
+		goto err_put;
+
+	bo->virt = msm_gem_get_vaddr(obj);
+	if (IS_ERR(bo->virt)) {
+		ret = PTR_ERR(bo->virt);
+		msm_gem_unpin_iova(obj, gmu->vm);
+		goto err_put;
 	}
 
-	bo->virt = msm_gem_get_vaddr(bo->obj);
+	bo->obj = obj;
 	bo->size = size;
 
-	msm_gem_object_set_name(bo->obj, "%s", name);
+	msm_gem_object_set_name(obj, "%s", name);
 
 	return 0;
+
+err_put:
+	drm_gem_object_put(obj);
+	return ret;
 }
 
 static int a6xx_gmu_memory_probe(struct drm_device *drm, struct a6xx_gmu *gmu)
@@ -1617,8 +1627,10 @@ static int a6xx_gmu_memory_probe(struct drm_device *drm, struct a6xx_gmu *gmu)
 		return PTR_ERR(mmu);
 
 	gmu->vm = msm_gem_vm_create(drm, mmu, "gmu", 0x0, 0x80000000, true);
-	if (IS_ERR(gmu->vm))
+	if (IS_ERR(gmu->vm)) {
+		mmu->funcs->destroy(mmu);
 		return PTR_ERR(gmu->vm);
+	}
 
 	return 0;
 }
@@ -1754,7 +1766,10 @@ static const u16 *a6xx_gmu_rpmh_read_arc(const char *id, size_t *count)
 	if (IS_ERR(vals))
 		return vals;
 
-	*count >>= 1;
+	if (*count % sizeof(*vals))
+		return ERR_PTR(-EINVAL);
+
+	*count /= sizeof(*vals);
 	/* Exclude the trailing zero paddings if there are any */
 	while (*count && !vals[*count - 1])
 		(*count)--;
@@ -1855,6 +1870,8 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
 	 */
 	gbx = a6xx_gmu_rpmh_read_arc("gbx.lvl", &gbx_count);
 	if (IS_ERR(gbx)) {
+		if (PTR_ERR(gbx) != -ENODEV)
+			return PTR_ERR(gbx);
 		gbx = NULL;
 	} else {
 		gx = a6xx_gmu_rpmh_read_arc("gfx.lvl", &gx_count);
@@ -1891,7 +1908,8 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
 		bx = a6xx_gmu_rpmh_arc_index(dev, gbx, gbx_count, gx[index], true);
 		if (bx < 0)
 			return bx;
-
+		if (bx > FIELD_MAX(GMU_BX_MASK))
+			return -ERANGE;
 		FIELD_MODIFY(GMU_BX_MASK, &votes[i], bx);
 	}
 
@@ -1928,16 +1946,23 @@ static int a6xx_gmu_rpmh_votes_init(struct a6xx_gmu *gmu)
 	ret = a6xx_gmu_rpmh_arc_votes_init(&gpu->pdev->dev, gmu->gx_arc_votes,
 		gmu->gpu_freqs, gmu->nr_gpu_freqs, "gfx.lvl", sec_id);
 
-	ret |= a6xx_gmu_rpmh_dep_votes_init(&gpu->pdev->dev, gmu->dep_arc_votes,
+	if (ret)
+		return ret;
+
+	ret = a6xx_gmu_rpmh_dep_votes_init(&gpu->pdev->dev, gmu->dep_arc_votes,
 		gmu->gpu_freqs, gmu->nr_gpu_freqs);
+	if (ret)
+		return ret;
 
 	/* Build the CX votes */
-	ret |= a6xx_gmu_rpmh_arc_votes_init(gmu->dev, gmu->cx_arc_votes,
+	ret = a6xx_gmu_rpmh_arc_votes_init(gmu->dev, gmu->cx_arc_votes,
 		gmu->gmu_freqs, gmu->nr_gmu_freqs, "cx.lvl", "mx.lvl");
+	if (ret)
+		return ret;
 
 	/* Build the interconnect votes */
 	if (a6xx_gmu_scales_bw(gmu))
-		ret |= a6xx_gmu_rpmh_bw_votes_init(adreno_gpu, info, gmu);
+		ret = a6xx_gmu_rpmh_bw_votes_init(adreno_gpu, info, gmu);
 
 	return ret;
 }
@@ -2143,6 +2168,8 @@ static int a6xx_gmu_get_irq(struct a6xx_gmu *gmu, struct platform_device *pdev,
 	int irq, ret;
 
 	irq = platform_get_irq_byname(pdev, name);
+	if (irq < 0)
+		return irq;
 
 	ret = request_irq(irq, handler, IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN, name, gmu);
 	if (ret) {
@@ -2179,6 +2206,7 @@ static void a6xx_gmu_destroy(struct a6xx_gpu *a6xx_gpu)
 {
 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
 	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
+	int ret;
 
 	mutex_lock(&gmu->lock);
 	if (!gmu->initialized) {
@@ -2190,7 +2218,10 @@ static void a6xx_gmu_destroy(struct a6xx_gpu *a6xx_gpu)
 
 	mutex_unlock(&gmu->lock);
 
-	pm_runtime_force_suspend(gmu->dev);
+	/* force_suspend leaves runtime PM disabled unless it fails. */
+	ret = pm_runtime_force_suspend(gmu->dev);
+	if (ret)
+		pm_runtime_disable(gmu->dev);
 
 	/*
 	 * Since cxpd is a virt device, the devlink with gmu-dev will be removed
@@ -2261,6 +2292,7 @@ static int a6xx_gmu_wrapper_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device *
 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
 	struct msm_gpu *gpu = &adreno_gpu->base;
 	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
+	struct device_link *link;
 	resource_size_t start;
 	struct resource *res;
 	int ret;
@@ -2281,10 +2313,8 @@ static int a6xx_gmu_wrapper_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device *
 
 	/* Map the GMU registers */
 	gmu->mmio = a6xx_gmu_get_mmio(pdev, &start);
-	if (IS_ERR(gmu->mmio)) {
-		ret = PTR_ERR(gmu->mmio);
-		goto err_mmio;
-	}
+	if (IS_ERR(gmu->mmio))
+		return PTR_ERR(gmu->mmio);
 
 	res = platform_get_resource_byname(gpu->pdev, IORESOURCE_MEM, "kgsl_3d0_reg_memory");
 	if (!res) {
@@ -2315,7 +2345,7 @@ static int a6xx_gmu_wrapper_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device *
 	gmu->gxpd = dev_pm_domain_attach_by_name(gmu->dev, "gx");
 	if (IS_ERR(gmu->gxpd)) {
 		ret = PTR_ERR(gmu->gxpd);
-		goto err_mmio;
+		goto del_link;
 	}
 
 	mutex_init(&gmu->lock);
@@ -2323,6 +2353,9 @@ static int a6xx_gmu_wrapper_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device *
 	gmu->initialized = true;
 
 	return 0;
+
+del_link:
+	device_link_del(link);
 
 detach_cxpd:
 	dev_pm_domain_detach(gmu->cxpd, false);
@@ -2451,7 +2484,7 @@ static int a6xx_gmu_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device *dev)
 	    adreno_is_a7xx(adreno_gpu)) {
 		gmu->rscc = devm_platform_ioremap_resource_byname(pdev, "rscc");
 		if (IS_ERR(gmu->rscc)) {
-			ret = -ENODEV;
+			ret = PTR_ERR(gmu->rscc);
 			goto err_mmio;
 		}
 	} else if (adreno_is_a8xx(adreno_gpu)) {
@@ -2467,17 +2500,21 @@ static int a6xx_gmu_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device *dev)
 
 	/* Get the HFI and GMU interrupts */
 	gmu->hfi_irq = a6xx_gmu_get_irq(gmu, pdev, "hfi", a6xx_hfi_irq);
-	gmu->gmu_irq = a6xx_gmu_get_irq(gmu, pdev, "gmu", a6xx_gmu_irq);
-
-	if (gmu->hfi_irq < 0 || gmu->gmu_irq < 0) {
-		ret = -ENODEV;
+	if (gmu->hfi_irq < 0) {
+		ret = gmu->hfi_irq;
 		goto err_mmio;
+	}
+
+	gmu->gmu_irq = a6xx_gmu_get_irq(gmu, pdev, "gmu", a6xx_gmu_irq);
+	if (gmu->gmu_irq < 0) {
+		ret = gmu->gmu_irq;
+		goto err_hfi_irq;
 	}
 
 	gmu->cxpd = dev_pm_domain_attach_by_name(gmu->dev, "cx");
 	if (IS_ERR(gmu->cxpd)) {
 		ret = PTR_ERR(gmu->cxpd);
-		goto err_mmio;
+		goto err_gmu_irq;
 	}
 
 	cx_link = device_link_add(gmu->dev, gmu->cxpd,
@@ -2520,7 +2557,9 @@ static int a6xx_gmu_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device *dev)
 	gmu->gxpd = dev_pm_domain_attach_by_name(gmu->dev, "gx");
 
 	/* Get the power levels for the GMU and GPU */
-	a6xx_gmu_pwrlevels_probe(gmu);
+	ret = a6xx_gmu_pwrlevels_probe(gmu);
+	if (ret)
+		goto detach_gxpd;
 
 	ret = a6xx_gmu_acd_probe(gmu);
 	if (ret)
@@ -2557,10 +2596,12 @@ detach_cxpd_link:
 detach_cxpd:
 	dev_pm_domain_detach(gmu->cxpd, false);
 
+err_gmu_irq:
+	free_irq(gmu->gmu_irq, gmu);
+err_hfi_irq:
+	free_irq(gmu->hfi_irq, gmu);
 err_mmio:
 	iounmap(gmu->mmio);
-	free_irq(gmu->gmu_irq, gmu);
-	free_irq(gmu->hfi_irq, gmu);
 
 err_memory:
 	a6xx_gmu_memory_free(gmu);
