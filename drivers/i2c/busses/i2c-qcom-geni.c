@@ -649,14 +649,13 @@ static void geni_i2c_gpi_unmap(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
  * @gi2c: I2C dev handle
  * @msgs: Array of I2C  messages
  * @peripheral: Pointer to gpi_i2c_config
+ * @msg_xfer_cnt: Completed transfers, or submitted transfers after DMA termination
  */
 static void geni_i2c_gpi_multi_desc_unmap(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[],
-					  struct gpi_i2c_config *peripheral)
+					  struct gpi_i2c_config *peripheral, u32 msg_xfer_cnt)
 {
-	u32 msg_xfer_cnt, wr_idx = 0;
+	u32 wr_idx = 0;
 	struct geni_i2c_gpi_multi_desc_xfer *tx_multi_xfer = &gi2c->i2c_multi_desc_config;
-
-	msg_xfer_cnt = gi2c->err ? tx_multi_xfer->msg_idx_cnt : tx_multi_xfer->irq_cnt;
 
 	/* Unmap the processed DMA buffers based on the received interrupt count */
 	for (; tx_multi_xfer->unmap_msg_cnt < msg_xfer_cnt; tx_multi_xfer->unmap_msg_cnt++) {
@@ -979,7 +978,8 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 			tx_buf = NULL;
 			rx_buf = NULL;
 		} else if (tx_multi_xfer->unmap_msg_cnt != tx_multi_xfer->irq_cnt) {
-			geni_i2c_gpi_multi_desc_unmap(gi2c, msgs, &peripheral);
+			geni_i2c_gpi_multi_desc_unmap(gi2c, msgs, &peripheral,
+						      READ_ONCE(tx_multi_xfer->irq_cnt));
 		}
 	}
 
@@ -990,7 +990,8 @@ err:
 	dmaengine_terminate_sync(gi2c->rx_c);
 	dmaengine_terminate_sync(gi2c->tx_c);
 	if (gi2c->is_tx_multi_desc_xfer)
-		geni_i2c_gpi_multi_desc_unmap(gi2c, msgs, &peripheral);
+		geni_i2c_gpi_multi_desc_unmap(gi2c, msgs, &peripheral,
+					      tx_multi_xfer->msg_idx_cnt);
 	else
 		geni_i2c_gpi_unmap(gi2c, &msgs[i], tx_buf, tx_addr, rx_buf, rx_addr);
 
