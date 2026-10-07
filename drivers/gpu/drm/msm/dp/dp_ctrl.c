@@ -1411,7 +1411,7 @@ static int msm_dp_ctrl_update_phy_vx_px(struct msm_dp_ctrl_private *ctrl,
 }
 
 static int msm_dp_ctrl_train_pattern_set(struct msm_dp_ctrl_private *ctrl,
-		u8 pattern, enum drm_dp_phy dp_phy)
+					 u8 pattern, enum drm_dp_phy dp_phy)
 {
 	u8 buf;
 	int reg;

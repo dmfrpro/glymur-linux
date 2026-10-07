@@ -1922,13 +1922,13 @@ static int a6xx_gmu_rpmh_votes_init(struct a6xx_gmu *gmu)
 		return ret;
 
 	ret = a6xx_gmu_rpmh_dep_votes_init(&gpu->pdev->dev, gmu->dep_arc_votes,
-		gmu->gpu_freqs, gmu->nr_gpu_freqs);
+					   gmu->gpu_freqs, gmu->nr_gpu_freqs);
 	if (ret)
 		return ret;
 
 	/* Build the CX votes */
 	ret = a6xx_gmu_rpmh_arc_votes_init(gmu->dev, gmu->cx_arc_votes,
-		gmu->gmu_freqs, gmu->nr_gmu_freqs, "cx.lvl", "mx.lvl");
+					   gmu->gmu_freqs, gmu->nr_gmu_freqs, "cx.lvl", "mx.lvl");
 	if (ret)
 		return ret;
 
