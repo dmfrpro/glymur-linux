@@ -1222,15 +1222,6 @@ static const struct file_operations fops_device_dp_stats = {
 	.llseek = default_llseek,
 };
 
-void ath12k_debugfs_pdev_create(struct ath12k_base *ab)
-{
-	debugfs_create_file("simulate_fw_crash", 0600, ab->debugfs_soc, ab,
-			    &fops_simulate_fw_crash);
-
-	debugfs_create_file("device_dp_stats", 0400, ab->debugfs_soc, ab,
-			    &fops_device_dp_stats);
-}
-
 void ath12k_debugfs_soc_create(struct ath12k_base *ab)
 {
 	bool dput_needed;
@@ -1252,6 +1243,14 @@ void ath12k_debugfs_soc_create(struct ath12k_base *ab)
 		  dev_name(ab->dev));
 
 	ab->debugfs_soc = debugfs_create_dir(soc_name, debugfs_ath12k);
+
+	if (!IS_ERR_OR_NULL(ab->debugfs_soc)) {
+		debugfs_create_file("simulate_fw_crash", 0600, ab->debugfs_soc, ab,
+				    &fops_simulate_fw_crash);
+
+		debugfs_create_file("device_dp_stats", 0400, ab->debugfs_soc, ab,
+				    &fops_device_dp_stats);
+	}
 
 	if (dput_needed)
 		dput(debugfs_ath12k);

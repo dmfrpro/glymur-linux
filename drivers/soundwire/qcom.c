@@ -1842,7 +1842,9 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 		goto err_init;
 	}
 
-	clk_prepare_enable(ctrl->hclk);
+	ret = clk_prepare_enable(ctrl->hclk);
+	if (ret)
+		goto err_init;
 
 	ctrl->dev = dev;
 	dev_set_drvdata(&pdev->dev, ctrl);
@@ -1998,12 +2000,14 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
 	int ret;
 
+	ret = clk_prepare_enable(ctrl->hclk);
+	if (ret)
+		return ret;
+
 	if (ctrl->wake_irq > 0) {
 		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
 			disable_irq_nosync(ctrl->wake_irq);
 	}
-
-	clk_prepare_enable(ctrl->hclk);
 
 	if (ctrl->clock_stop_not_supported) {
 		reinit_completion(&ctrl->enumeration);
@@ -2061,6 +2065,7 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+	u32 intr_mask = ctrl->intr_mask;
 	int ret;
 
 	swrm_wait_for_wr_fifo_done(ctrl);
@@ -2077,13 +2082,13 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 		ret = sdw_bus_prep_clk_stop(&ctrl->bus);
 		if (ret < 0 && ret != -ENODATA) {
 			dev_err(dev, "prepare clock stop failed %d", ret);
-			return ret;
+			goto restore_intr_mask;
 		}
 
 		ret = sdw_bus_clk_stop(&ctrl->bus);
 		if (ret < 0 && ret != -ENODATA) {
 			dev_err(dev, "bus clock stop failed %d", ret);
-			return ret;
+			goto restore_intr_mask;
 		}
 	}
 
@@ -2097,6 +2102,18 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 	}
 
 	return 0;
+
+restore_intr_mask:
+	/* Preserve the IRQ policy when runtime PM rejects the suspend. */
+	if (!atomic_read(&ctrl->recovery_pending))
+		ctrl->intr_mask |= intr_mask & SWRM_INTERRUPT_STATUS_MASTER_CLASH_DET;
+	if (ctrl->version < SWRM_VERSION_2_0_0)
+		ctrl->reg_write(ctrl,
+				ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
+				ctrl->intr_mask);
+	ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
+			ctrl->intr_mask);
+	return ret;
 }
 
 static const struct dev_pm_ops swrm_dev_pm_ops = {

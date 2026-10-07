@@ -183,8 +183,8 @@ static int msm_dp_aux_link_configure(struct drm_dp_aux *aux,
 		lane_count |= DP_LANE_COUNT_ENHANCED_FRAME_EN;
 
 	err = drm_dp_dpcd_writeb(aux, DP_LANE_COUNT_SET, lane_count);
-	if (err < 0)
-		return err;
+	if (err != 1)
+		return err < 0 ? err : -EIO;
 
 	if (link->use_rate_set) {
 		/*
@@ -197,8 +197,8 @@ static int msm_dp_aux_link_configure(struct drm_dp_aux *aux,
 		 * leaves DP_LINK_BW_5_4 there).
 		 */
 		err = drm_dp_dpcd_writeb(aux, DP_LINK_BW_SET, 0);
-		if (err < 0)
-			return err;
+		if (err != 1)
+			return err < 0 ? err : -EIO;
 
 		DRM_DEBUG_DP("using LINK_RATE_SET: 0x%02x", link->rate_set);
 		err = drm_dp_dpcd_writeb(aux, DP_LINK_RATE_SET, link->rate_set);
@@ -208,7 +208,7 @@ static int msm_dp_aux_link_configure(struct drm_dp_aux *aux,
 		err = drm_dp_dpcd_writeb(aux, DP_LINK_BW_SET, bw_code);
 	}
 
-	return err;
+	return err == 1 ? 0 : (err < 0 ? err : -EIO);
 }
 
 /*
@@ -1410,7 +1410,7 @@ static int msm_dp_ctrl_update_phy_vx_px(struct msm_dp_ctrl_private *ctrl,
 	return ret;
 }
 
-static bool msm_dp_ctrl_train_pattern_set(struct msm_dp_ctrl_private *ctrl,
+static int msm_dp_ctrl_train_pattern_set(struct msm_dp_ctrl_private *ctrl,
 		u8 pattern, enum drm_dp_phy dp_phy)
 {
 	u8 buf;
@@ -1430,7 +1430,7 @@ static bool msm_dp_ctrl_train_pattern_set(struct msm_dp_ctrl_private *ctrl,
 		reg = DP_TRAINING_PATTERN_SET_PHY_REPEATER(dp_phy);
 
 	ret = drm_dp_dpcd_writeb(ctrl->aux, reg, buf);
-	return ret == 1;
+	return ret == 1 ? 0 : (ret < 0 ? ret : -EIO);
 }
 
 static int msm_dp_ctrl_set_pattern_state_bit(struct msm_dp_ctrl_private *ctrl,
@@ -1476,8 +1476,10 @@ static int msm_dp_ctrl_link_train_1(struct msm_dp_ctrl_private *ctrl,
 	ret = msm_dp_ctrl_set_pattern_state_bit(ctrl, 1);
 	if (ret)
 		return ret;
-	msm_dp_ctrl_train_pattern_set(ctrl, DP_TRAINING_PATTERN_1 |
+	ret = msm_dp_ctrl_train_pattern_set(ctrl, DP_TRAINING_PATTERN_1 |
 		DP_LINK_SCRAMBLING_DISABLE, dp_phy);
+	if (ret)
+		return ret;
 
 	msm_dp_link_reset_phy_params_vx_px(ctrl->link);
 	ret = msm_dp_ctrl_update_phy_vx_px(ctrl, dp_phy);
@@ -1615,7 +1617,9 @@ static int msm_dp_ctrl_link_train_2(struct msm_dp_ctrl_private *ctrl,
 	if (ret)
 		return ret;
 
-	msm_dp_ctrl_train_pattern_set(ctrl, pattern, dp_phy);
+	ret = msm_dp_ctrl_train_pattern_set(ctrl, pattern, dp_phy);
+	if (ret)
+		return ret;
 
 	for (tries = 0; tries <= maximum_retries; tries++) {
 		fsleep(delay_us);
@@ -1682,18 +1686,24 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
 	link_info.use_rate_set = ctrl->link->link_params.use_rate_set;
 	link_info.capabilities = DP_LINK_CAP_ENHANCED_FRAMING;
 
-	msm_dp_aux_link_configure(ctrl->aux, &link_info);
+	ret = msm_dp_aux_link_configure(ctrl->aux, &link_info);
+	if (ret)
+		return ret;
 
 	if (drm_dp_max_downspread(dpcd))
 		encoding[0] |= DP_SPREAD_AMP_0_5;
 
 	/* config DOWNSPREAD_CTRL and MAIN_LINK_CHANNEL_CODING_SET */
-	drm_dp_dpcd_write(ctrl->aux, DP_DOWNSPREAD_CTRL, encoding, 2);
+	ret = drm_dp_dpcd_write(ctrl->aux, DP_DOWNSPREAD_CTRL, encoding, 2);
+	if (ret != 2)
+		return ret < 0 ? ret : -EIO;
 
 	if (drm_dp_alternate_scrambler_reset_cap(dpcd)) {
 		assr = DP_ALTERNATE_SCRAMBLER_RESET_ENABLE;
-		drm_dp_dpcd_write(ctrl->aux, DP_EDP_CONFIGURATION_SET,
-				&assr, 1);
+		ret = drm_dp_dpcd_write(ctrl->aux, DP_EDP_CONFIGURATION_SET,
+					&assr, 1);
+		if (ret != 1)
+			return ret < 0 ? ret : -EIO;
 	}
 
 	for (i = ctrl->link->lttpr_count - 1; i >= 0; i--) {
