@@ -2066,6 +2066,7 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 	ret = clk_prepare_enable(ctrl->hclk);
 	if (ret)
 		return ret;
+	enable_irq(ctrl->irq);
 
 	if (ctrl->wake_irq > 0) {
 		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq))) {
@@ -2156,6 +2157,7 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 
 err_clk:
 	dev_err(dev, "runtime resume failed: %d\n", ret);
+	disable_irq(ctrl->irq);
 	clk_disable_unprepare(ctrl->hclk);
 	if (wake_irq_disabled)
 		enable_irq(ctrl->wake_irq);
@@ -2192,6 +2194,7 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 		}
 	}
 
+	disable_irq(ctrl->irq);
 	clk_disable_unprepare(ctrl->hclk);
 
 	usleep_range(300, 305);
