@@ -2515,7 +2515,7 @@ static void qcom_pcie_shutdown(struct platform_device *pdev)
 static int qcom_pcie_suspend(struct device *dev, bool force)
 {
 	struct qcom_pcie *pcie;
-	int ret = 0;
+	int ret = 0, err;
 	const struct qcom_pcie_cfg *pcie_cfg = of_device_get_match_data(dev);
 
 	if (pcie_cfg && pcie_cfg->firmware_managed)
@@ -2538,8 +2538,11 @@ static int qcom_pcie_suspend(struct device *dev, bool force)
 		if (ret)
 			dev_err(dev, "Failed to disable CPU-PCIe interconnect path: %d\n", ret);
 
-		if (pcie->use_pm_opp)
-			dev_pm_opp_set_opp(pcie->pci->dev, NULL);
+		if (pcie->use_pm_opp) {
+			err = dev_pm_opp_set_opp(pcie->pci->dev, NULL);
+			if (err)
+				dev_err(dev, "Failed to release PCIe OPP: %d\n", err);
+		}
 	} else {
 		/*
 		 * Set minimum bandwidth required to keep data path
@@ -2567,8 +2570,11 @@ static int qcom_pcie_suspend(struct device *dev, bool force)
 				dev_err(dev, "Failed to disable CPU-PCIe interconnect path: %d\n",
 					ret);
 
-			if (pcie->use_pm_opp)
-				dev_pm_opp_set_opp(pcie->pci->dev, NULL);
+			if (pcie->use_pm_opp) {
+				err = dev_pm_opp_set_opp(pcie->pci->dev, NULL);
+				if (err)
+					dev_err(dev, "Failed to release PCIe OPP: %d\n", err);
+			}
 		}
 	}
 	return ret;

@@ -1669,9 +1669,14 @@ static int a6xx_gmu_rpmh_bw_votes_init(struct adreno_gpu *adreno_gpu,
 		if (IS_ERR(bcm_data[bcm_index]))
 			return PTR_ERR(bcm_data[bcm_index]);
 
-		if (!count) {
+		if (count < sizeof(*bcm_data[bcm_index])) {
 			dev_err(gmu->dev, "invalid BCM '%s' aux data size\n",
 				bcm->name);
+			return -EINVAL;
+		}
+
+		if (!bcm->fixed && !le32_to_cpu(bcm_data[bcm_index]->unit)) {
+			dev_err(gmu->dev, "invalid BCM '%s' unit\n", bcm->name);
 			return -EINVAL;
 		}
 
@@ -1975,13 +1980,18 @@ static int a6xx_gmu_build_freq_table(struct device *dev, unsigned long *freqs,
 	int i, index = 0;
 	unsigned long freq = 1;
 
+	if (count < 0)
+		return count;
+	if (!count)
+		return -EINVAL;
+
 	/*
 	 * The OPP table doesn't contain the "off" frequency level so we need to
 	 * add 1 to the table size to account for it
 	 */
 
-	if (WARN(count + 1 > size,
-		"The GMU frequency table is being truncated\n"))
+	if (WARN(count >= size,
+		 "The GMU frequency table is being truncated\n"))
 		count = size - 1;
 
 	/* Set the "off" frequency */
@@ -1989,14 +1999,17 @@ static int a6xx_gmu_build_freq_table(struct device *dev, unsigned long *freqs,
 
 	for (i = 0; i < count; i++) {
 		opp = dev_pm_opp_find_freq_ceil(dev, &freq);
-		if (IS_ERR(opp))
-			break;
+		if (IS_ERR(opp)) {
+			if (PTR_ERR(opp) == -ERANGE)
+				break;
+			return PTR_ERR(opp);
+		}
 
 		dev_pm_opp_put(opp);
 		freqs[index++] = freq++;
 	}
 
-	return index;
+	return index > 1 ? index : -EINVAL;
 }
 
 static int a6xx_gmu_build_bw_table(struct device *dev, unsigned long *bandwidths,
@@ -2007,13 +2020,18 @@ static int a6xx_gmu_build_bw_table(struct device *dev, unsigned long *bandwidths
 	int i, index = 0;
 	unsigned int bandwidth = 1;
 
+	if (count < 0)
+		return count;
+	if (!count)
+		return -EINVAL;
+
 	/*
 	 * The OPP table doesn't contain the "off" bandwidth level so we need to
 	 * add 1 to the table size to account for it
 	 */
 
-	if (WARN(count + 1 > size,
-		"The GMU bandwidth table is being truncated\n"))
+	if (WARN(count >= size,
+		 "The GMU bandwidth table is being truncated\n"))
 		count = size - 1;
 
 	/* Set the "off" bandwidth */
@@ -2021,8 +2039,11 @@ static int a6xx_gmu_build_bw_table(struct device *dev, unsigned long *bandwidths
 
 	for (i = 0; i < count; i++) {
 		opp = dev_pm_opp_find_bw_ceil(dev, &bandwidth, 0);
-		if (IS_ERR(opp))
-			break;
+		if (IS_ERR(opp)) {
+			if (PTR_ERR(opp) == -ERANGE)
+				break;
+			return PTR_ERR(opp);
+		}
 
 		dev_pm_opp_put(opp);
 		bandwidths[index++] = bandwidth++;
@@ -2050,15 +2071,21 @@ static int a6xx_gmu_pwrlevels_probe(struct a6xx_gmu *gmu)
 		return ret;
 	}
 
-	gmu->nr_gmu_freqs = a6xx_gmu_build_freq_table(gmu->dev,
-		gmu->gmu_freqs, ARRAY_SIZE(gmu->gmu_freqs));
+	ret = a6xx_gmu_build_freq_table(gmu->dev,
+					gmu->gmu_freqs, ARRAY_SIZE(gmu->gmu_freqs));
+	if (ret < 0)
+		return ret;
+	gmu->nr_gmu_freqs = ret;
 
 	/*
 	 * The GMU also handles GPU frequency switching so build a list
 	 * from the GPU OPP table
 	 */
-	gmu->nr_gpu_freqs = a6xx_gmu_build_freq_table(&gpu->pdev->dev,
-		gmu->gpu_freqs, ARRAY_SIZE(gmu->gpu_freqs));
+	ret = a6xx_gmu_build_freq_table(&gpu->pdev->dev,
+					gmu->gpu_freqs, ARRAY_SIZE(gmu->gpu_freqs));
+	if (ret < 0)
+		return ret;
+	gmu->nr_gpu_freqs = ret;
 
 	gmu->current_perf_index = gmu->nr_gpu_freqs - 1;
 
@@ -2066,9 +2093,13 @@ static int a6xx_gmu_pwrlevels_probe(struct a6xx_gmu *gmu)
 	 * The GMU also handles GPU Interconnect Votes so build a list
 	 * of DDR bandwidths from the GPU OPP table
 	 */
-	if (info->bcms)
-		gmu->nr_gpu_bws = a6xx_gmu_build_bw_table(&gpu->pdev->dev,
-			gmu->gpu_bw_table, ARRAY_SIZE(gmu->gpu_bw_table));
+	if (info->bcms) {
+		ret = a6xx_gmu_build_bw_table(&gpu->pdev->dev,
+					      gmu->gpu_bw_table, ARRAY_SIZE(gmu->gpu_bw_table));
+		if (ret < 0)
+			return ret;
+		gmu->nr_gpu_bws = ret;
+	}
 
 	/* Build the list of RPMh votes that we'll send to the GMU */
 	return a6xx_gmu_rpmh_votes_init(gmu);

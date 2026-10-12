@@ -587,6 +587,7 @@ static int pm8xxx_rtc_probe_offset(struct pm8xxx_rtc *rtc_dd)
 
 		dev_warn(rtc_dd->dev, "efivars not available\n");
 		rtc_dd->use_uefi = false;
+		return 0;
 	}
 
 	return pm8xxx_rtc_read_uefi_offset(rtc_dd);

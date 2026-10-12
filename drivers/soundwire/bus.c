@@ -1206,6 +1206,7 @@ int sdw_bus_exit_clk_stop(struct sdw_bus *bus)
 	bool simple_clk_stop = true;
 	struct sdw_slave *slave;
 	bool is_slave = false;
+	int first_error = 0;
 	int ret;
 
 	/*
@@ -1225,16 +1226,22 @@ int sdw_bus_exit_clk_stop(struct sdw_bus *bus)
 		is_slave = true;
 
 		ret = sdw_slave_clk_stop_callback(slave, SDW_CLK_PRE_DEPREPARE);
-		if (ret < 0)
+		if (ret < 0) {
 			dev_warn(&slave->dev, "clock stop pre-deprepare cb failed:%d\n", ret);
+			if (!first_error)
+				first_error = ret;
+		}
 
 		/* Only de-prepare a Slave device if needed */
 		if (!slave->prop.simple_clk_stop_capable) {
 			simple_clk_stop = false;
 
 			ret = sdw_slave_clk_stop_prepare(slave, false);
-			if (ret < 0)
+			if (ret < 0) {
 				dev_warn(&slave->dev, "clock stop deprepare failed:%d\n", ret);
+				if (!first_error)
+					first_error = ret;
+			}
 		}
 	}
 
@@ -1248,8 +1255,11 @@ int sdw_bus_exit_clk_stop(struct sdw_bus *bus)
 	 */
 	if (!simple_clk_stop) {
 		ret = sdw_bus_wait_for_clk_prep_deprep(bus, SDW_BROADCAST_DEV_NUM, false);
-		if (ret < 0)
+		if (ret < 0) {
 			dev_warn(bus->dev, "clock stop deprepare wait failed:%d\n", ret);
+			if (!first_error)
+				first_error = ret;
+		}
 	}
 
 	list_for_each_entry(slave, &bus->slaves, node) {
@@ -1261,11 +1271,14 @@ int sdw_bus_exit_clk_stop(struct sdw_bus *bus)
 			continue;
 
 		ret = sdw_slave_clk_stop_callback(slave, SDW_CLK_POST_DEPREPARE);
-		if (ret < 0)
+		if (ret < 0) {
 			dev_warn(&slave->dev, "clock stop post-deprepare cb failed:%d\n", ret);
+			if (!first_error)
+				first_error = ret;
+		}
 	}
 
-	return 0;
+	return first_error;
 }
 EXPORT_SYMBOL(sdw_bus_exit_clk_stop);
 

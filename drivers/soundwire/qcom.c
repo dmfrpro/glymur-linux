@@ -941,16 +941,19 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 	return ret;
 }
 
-static bool swrm_wait_for_frame_gen_enabled(struct qcom_swrm_ctrl *ctrl)
+static int swrm_wait_for_frame_gen_enabled(struct qcom_swrm_ctrl *ctrl)
 {
 	int retry = SWRM_LINK_STATUS_RETRY_CNT;
-	int comp_sts;
+	u32 comp_sts;
+	int ret;
 
 	do {
-		ctrl->reg_read(ctrl, ctrl->reg_layout[SWRM_REG_FRAME_GEN_ENABLED],
-			       &comp_sts);
+		ret = ctrl->reg_read(ctrl, ctrl->reg_layout[SWRM_REG_FRAME_GEN_ENABLED],
+				     &comp_sts);
+		if (ret)
+			return ret;
 		if (comp_sts & SWRM_FRM_GEN_ENABLED)
-			return true;
+			return 0;
 
 		usleep_range(500, 510);
 	} while (retry--);
@@ -958,7 +961,7 @@ static bool swrm_wait_for_frame_gen_enabled(struct qcom_swrm_ctrl *ctrl)
 	dev_err(ctrl->dev, "%s: link status not %s\n", __func__,
 		comp_sts & SWRM_FRM_GEN_ENABLED ? "connected" : "disconnected");
 
-	return false;
+	return -ETIMEDOUT;
 }
 
 static void qcom_swrm_program_mm_sync(struct qcom_swrm_ctrl *ctrl)
@@ -1001,30 +1004,44 @@ static void qcom_swrm_program_mm_sync(struct qcom_swrm_ctrl *ctrl)
 static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
 {
 	u32 val;
+	int ret;
 
 	/* Clear Rows and Cols */
 	val = FIELD_PREP(SWRM_MCP_FRAME_CTRL_BANK_ROW_CTRL_BMSK, ctrl->rows_index);
 	val |= FIELD_PREP(SWRM_MCP_FRAME_CTRL_BANK_COL_CTRL_BMSK, ctrl->cols_index);
 
-	reset_control_reset(ctrl->audio_cgcr);
+	ret = reset_control_reset(ctrl->audio_cgcr);
+	if (ret)
+		return ret;
 
-	ctrl->reg_write(ctrl, SWRM_MCP_FRAME_CTRL_BANK_ADDR(0), val);
+	ret = ctrl->reg_write(ctrl, SWRM_MCP_FRAME_CTRL_BANK_ADDR(0), val);
+	if (ret)
+		return ret;
 
 	/* Enable Auto enumeration */
-	ctrl->reg_write(ctrl, SWRM_ENUMERATOR_CFG_ADDR, 1);
+	ret = ctrl->reg_write(ctrl, SWRM_ENUMERATOR_CFG_ADDR, 1);
+	if (ret)
+		return ret;
 
 	/* dependent has no sdw_bus; keep IRQ dispatch masked */
 	if (ctrl->mm_role != QCOM_SWRM_MM_DEPENDENT)
 		ctrl->intr_mask = SWRM_INTERRUPT_STATUS_RMSK;
 	/* Mask soundwire interrupts */
-	if (ctrl->version < SWRM_VERSION_2_0_0)
-		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
+	if (ctrl->version < SWRM_VERSION_2_0_0) {
+		ret = ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
 				SWRM_INTERRUPT_STATUS_RMSK);
+		if (ret)
+			return ret;
+	}
 
 	/* Configure No pings */
-	ctrl->reg_read(ctrl, SWRM_MCP_CFG_ADDR, &val);
+	ret = ctrl->reg_read(ctrl, SWRM_MCP_CFG_ADDR, &val);
+	if (ret)
+		return ret;
 	u32p_replace_bits(&val, SWRM_DEF_CMD_NO_PINGS, SWRM_MCP_CFG_MAX_NUM_OF_CMD_NO_PINGS_BMSK);
-	ctrl->reg_write(ctrl, SWRM_MCP_CFG_ADDR, val);
+	ret = ctrl->reg_write(ctrl, SWRM_MCP_CFG_ADDR, val);
+	if (ret)
+		return ret;
 
 	qcom_swrm_program_mm_sync(ctrl);
 
@@ -1037,44 +1054,66 @@ static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
 		ctrl->reg_write(ctrl, SWRM_V2_0_CLK_CTRL +
 				((int)ctrl->ee - SWRM_EE_CPU) * SWRM_V2_REG_EE_STRIDE,
 				SWRM_V2_0_CLK_CTRL_CLK_START);
+		if (ret)
+			return ret;
 	} else {
-		ctrl->reg_write(ctrl, SWRM_MCP_BUS_CTRL, SWRM_MCP_BUS_CLK_START);
+		ret = ctrl->reg_write(ctrl, SWRM_MCP_BUS_CTRL, SWRM_MCP_BUS_CLK_START);
+		if (ret)
+			return ret;
 	}
 
 	/* Configure number of retries of a read/write cmd */
 	if (ctrl->version >= SWRM_VERSION_1_5_1) {
-		ctrl->reg_write(ctrl, SWRM_CMD_FIFO_CFG_ADDR,
+		ret = ctrl->reg_write(ctrl, SWRM_CMD_FIFO_CFG_ADDR,
 				SWRM_RD_WR_CMD_RETRIES |
 				SWRM_CONTINUE_EXEC_ON_CMD_IGNORE);
+		if (ret)
+			return ret;
 	} else {
-		ctrl->reg_write(ctrl, SWRM_CMD_FIFO_CFG_ADDR,
+		ret = ctrl->reg_write(ctrl, SWRM_CMD_FIFO_CFG_ADDR,
 				SWRM_RD_WR_CMD_RETRIES);
+		if (ret)
+			return ret;
 	}
 
 	/* COMP Enable */
-	ctrl->reg_write(ctrl, SWRM_COMP_CFG_ADDR, SWRM_COMP_CFG_ENABLE_MSK);
+	ret = ctrl->reg_write(ctrl, SWRM_COMP_CFG_ADDR, SWRM_COMP_CFG_ENABLE_MSK);
+	if (ret)
+		return ret;
 
 	/* Set IRQ to PULSE */
-	ctrl->reg_write(ctrl, SWRM_COMP_CFG_ADDR,
+	ret = ctrl->reg_write(ctrl, SWRM_COMP_CFG_ADDR,
 			SWRM_COMP_CFG_IRQ_LEVEL_OR_PULSE_MSK);
+	if (ret)
+		return ret;
 
-	ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CLEAR],
+	ret = ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CLEAR],
 			0xFFFFFFFF);
+	if (ret)
+		return ret;
 
 	/* enable CPU IRQs for the selected EE window; dependent has no sdw_bus */
 	if (ctrl->mmio && ctrl->mm_role != QCOM_SWRM_MM_DEPENDENT) {
 		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
 				SWRM_INTERRUPT_STATUS_RMSK);
+		if (ret)
+			return ret;
 	}
 
 	/* Set IRQ to PULSE */
-	ctrl->reg_write(ctrl, SWRM_COMP_CFG_ADDR,
+	ret = ctrl->reg_write(ctrl, SWRM_COMP_CFG_ADDR,
 			SWRM_COMP_CFG_IRQ_LEVEL_OR_PULSE_MSK |
 			SWRM_COMP_CFG_ENABLE_MSK);
+	if (ret)
+		return ret;
 
-	swrm_wait_for_frame_gen_enabled(ctrl);
+	ret = swrm_wait_for_frame_gen_enabled(ctrl);
+	if (ret)
+		return ret;
 	ctrl->slave_status = 0;
-	ctrl->reg_read(ctrl, SWRM_COMP_PARAMS, &val);
+	ret = ctrl->reg_read(ctrl, SWRM_COMP_PARAMS, &val);
+	if (ret)
+		return ret;
 
 	if (ctrl->version >= SWRM_VERSION_3_1_0)
 		ctrl->wr_fifo_depth = FIELD_GET(SWRM_V3_COMP_PARAMS_WR_FIFO_DEPTH, val);
@@ -1989,7 +2028,9 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 		goto err_clk;
 	}
 
-	qcom_swrm_init(ctrl);
+	ret = qcom_swrm_init(ctrl);
+	if (ret)
+		goto err_master_add;
 
 	if (ctrl->mm_role == QCOM_SWRM_MM_PRIMARY && ctrl->peer_ctrl) {
 		ret = qcom_swrm_init(ctrl->peer_ctrl);
@@ -2087,6 +2128,7 @@ static void qcom_swrm_remove(struct platform_device *pdev)
 static int __maybe_unused swrm_runtime_resume(struct device *dev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+	bool wake_irq_disabled = false;
 	int ret;
 
 	/* no bus of its own; the primary restarts the link */
@@ -2098,30 +2140,42 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 		return ret;
 
 	if (ctrl->wake_irq > 0) {
-		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
+		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq))) {
 			disable_irq_nosync(ctrl->wake_irq);
+			wake_irq_disabled = true;
+		}
 	}
 
 	enable_irq(ctrl->irq);
 
 	if (ctrl->clock_stop_not_supported) {
 		reinit_completion(&ctrl->enumeration);
-		ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
+		ret = ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
+		if (ret)
+			goto err_clk;
 		usleep_range(100, 105);
 
-		qcom_swrm_init(ctrl);
+		ret = qcom_swrm_init(ctrl);
+		if (ret)
+			goto err_clk;
 
 		usleep_range(100, 105);
-		if (!swrm_wait_for_frame_gen_enabled(ctrl))
-			dev_err(ctrl->dev, "link failed to connect\n");
+		ret = swrm_wait_for_frame_gen_enabled(ctrl);
+		if (ret)
+			goto err_clk;
 
 		/* wait for hw enumeration to complete */
-		wait_for_completion_timeout(&ctrl->enumeration,
-					    msecs_to_jiffies(TIMEOUT_MS));
+		if (!wait_for_completion_timeout(&ctrl->enumeration,
+						 msecs_to_jiffies(TIMEOUT_MS))) {
+			ret = -ETIMEDOUT;
+			goto err_clk;
+		}
 		qcom_swrm_get_device_status(ctrl);
 		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
 	} else {
-		reset_control_reset(ctrl->audio_cgcr);
+		ret = reset_control_reset(ctrl->audio_cgcr);
+		if (ret)
+			goto err_clk;
 
 		qcom_swrm_program_mm_sync(ctrl);
 		/* dependent was resumed first via the device link */
@@ -2138,31 +2192,50 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 					((int)ctrl->ee - SWRM_EE_CPU) *
 					SWRM_V2_REG_EE_STRIDE,
 					SWRM_V2_0_CLK_CTRL_CLK_START);
+			if (ret)
+				goto err_clk;
 		} else {
-			ctrl->reg_write(ctrl, SWRM_MCP_BUS_CTRL, SWRM_MCP_BUS_CLK_START);
+			ret = ctrl->reg_write(ctrl, SWRM_MCP_BUS_CTRL, SWRM_MCP_BUS_CLK_START);
+			if (ret)
+				goto err_clk;
 		}
 
 		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CLEAR],
 			SWRM_INTERRUPT_STATUS_MASTER_CLASH_DET);
+		if (ret)
+			goto err_clk;
 
 		ctrl->intr_mask |= SWRM_INTERRUPT_STATUS_MASTER_CLASH_DET;
-		if (ctrl->version < SWRM_VERSION_2_0_0)
-			ctrl->reg_write(ctrl,
+		if (ctrl->version < SWRM_VERSION_2_0_0) {
+			ret = ctrl->reg_write(ctrl,
 					ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
 					ctrl->intr_mask);
-		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
+			if (ret)
+				goto err_clk;
+		}
+		ret = ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
 				ctrl->intr_mask);
+		if (ret)
+			goto err_clk;
 
 		usleep_range(100, 105);
-		if (!swrm_wait_for_frame_gen_enabled(ctrl))
-			dev_err(ctrl->dev, "link failed to connect\n");
+		ret = swrm_wait_for_frame_gen_enabled(ctrl);
+		if (ret)
+			goto err_clk;
 
 		ret = sdw_bus_exit_clk_stop(&ctrl->bus);
 		if (ret < 0)
-			dev_err(ctrl->dev, "bus failed to exit clock stop %d\n", ret);
+			goto err_clk;
 	}
 
 	return 0;
+
+err_clk:
+	dev_err(dev, "runtime resume failed: %d\n", ret);
+	clk_disable_unprepare(ctrl->hclk);
+	if (wake_irq_disabled)
+		enable_irq(ctrl->wake_irq);
+	return ret;
 }
 
 static int __maybe_unused swrm_runtime_suspend(struct device *dev)
