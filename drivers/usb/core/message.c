@@ -1230,7 +1230,8 @@ int usb_get_status(struct usb_device *dev, int recip, int type, int target,
 		ret = 0;
 		break;
 	default:
-		ret = -EIO;
+		if (ret >= 0)
+			ret = -EIO;
 	}
 
 	kfree(status);

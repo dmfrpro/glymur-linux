@@ -268,16 +268,17 @@ static void msm_dp_aux_update_offset_and_segment(struct msm_dp_aux_private *aux,
  * @input_msg: input message from DRM upstream APIs
  * @send_seg: send the segment to sink
  *
- * return: void
+ * Return: 0 on success or a negative error code.
  *
  * This helper function is used to fix EDID reads for non-compliant
  * sinks that do not handle the i2c middle-of-transaction flag correctly.
  */
-static void msm_dp_aux_transfer_helper(struct msm_dp_aux_private *aux,
-				   struct drm_dp_aux_msg *input_msg,
-				   bool send_seg)
+static int msm_dp_aux_transfer_helper(struct msm_dp_aux_private *aux,
+				      struct drm_dp_aux_msg *input_msg,
+				      bool send_seg)
 {
 	struct drm_dp_aux_msg helper_msg;
+	ssize_t ret;
 	u32 message_size = 0x10;
 	u32 segment_address = 0x30;
 	u32 const edid_block_length = 0x80;
@@ -286,7 +287,7 @@ static void msm_dp_aux_transfer_helper(struct msm_dp_aux_private *aux,
 		(DP_AUX_I2C_READ & DP_AUX_NATIVE_READ);
 
 	if (!i2c_mot || !i2c_read || (input_msg->size == 0))
-		return;
+		return 0;
 
 	/*
 	 * Sending the segment value and EDID offset will be performed
@@ -315,7 +316,9 @@ static void msm_dp_aux_transfer_helper(struct msm_dp_aux_private *aux,
 		helper_msg.address = segment_address;
 		helper_msg.buffer = &aux->segment;
 		helper_msg.size = 1;
-		msm_dp_aux_cmd_fifo_tx(aux, &helper_msg);
+		ret = msm_dp_aux_cmd_fifo_tx(aux, &helper_msg);
+		if (ret < 0)
+			return ret;
 	}
 
 	/*
@@ -329,12 +332,16 @@ static void msm_dp_aux_transfer_helper(struct msm_dp_aux_private *aux,
 	helper_msg.address = input_msg->address;
 	helper_msg.buffer = &aux->offset;
 	helper_msg.size = 1;
-	msm_dp_aux_cmd_fifo_tx(aux, &helper_msg);
+	ret = msm_dp_aux_cmd_fifo_tx(aux, &helper_msg);
+	if (ret < 0)
+		return ret;
 
 end:
 	aux->offset += message_size;
 	if (aux->offset == 0x80 || aux->offset == 0x100)
 		aux->segment = 0x0; /* reset segment at end of block */
+
+	return 0;
 }
 
 /*
@@ -391,7 +398,9 @@ static ssize_t msm_dp_aux_transfer(struct drm_dp_aux *msm_dp_aux,
 	}
 
 	msm_dp_aux_update_offset_and_segment(aux, msg);
-	msm_dp_aux_transfer_helper(aux, msg, true);
+	ret = msm_dp_aux_transfer_helper(aux, msg, true);
+	if (ret < 0)
+		goto transfer_done;
 
 	aux->read = msg->request & (DP_AUX_I2C_READ & DP_AUX_NATIVE_READ);
 	aux->cmd_busy = true;
@@ -405,6 +414,7 @@ static ssize_t msm_dp_aux_transfer(struct drm_dp_aux *msm_dp_aux,
 	}
 
 	ret = msm_dp_aux_cmd_fifo_tx(aux, msg);
+transfer_done:
 	if (ret < 0) {
 		if (aux->native) {
 			aux->retry_cnt++;

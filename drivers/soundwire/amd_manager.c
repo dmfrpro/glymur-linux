@@ -1196,7 +1196,7 @@ static int amd_sdw_clock_stop(struct amd_sdw_manager *amd_manager)
 
 static int amd_sdw_clock_stop_exit(struct amd_sdw_manager *amd_manager)
 {
-	int ret;
+	int ret = 0;
 	u32 val;
 
 	if (amd_manager->clk_stopped) {
@@ -1206,6 +1206,11 @@ static int amd_sdw_clock_stop_exit(struct amd_sdw_manager *amd_manager)
 		ret = readl_poll_timeout(amd_manager->mmio + ACP_SW_CLK_RESUME_CTRL, val,
 					 (val & AMD_SDW_CLK_RESUME_DONE), ACP_DELAY_US,
 					 AMD_SDW_TIMEOUT);
+		if (ret) {
+			dev_err(amd_manager->dev, "SDW%x clock stop exit failed: %d\n",
+				amd_manager->instance, ret);
+			return ret;
+		}
 		if (val & AMD_SDW_CLK_RESUME_DONE) {
 			writel(0, amd_manager->mmio + ACP_SW_CLK_RESUME_CTRL);
 			ret = sdw_bus_exit_clk_stop(&amd_manager->bus);
@@ -1215,10 +1220,8 @@ static int amd_sdw_clock_stop_exit(struct amd_sdw_manager *amd_manager)
 			amd_manager->clk_stopped = false;
 		}
 	}
-	if (amd_manager->clk_stopped) {
-		dev_err(amd_manager->dev, "SDW%x clock stop exit failed\n", amd_manager->instance);
-		return 0;
-	}
+	if (ret < 0)
+		return ret;
 	dev_dbg(amd_manager->dev, "SDW%x clock stop exit successful\n", amd_manager->instance);
 	return 0;
 }

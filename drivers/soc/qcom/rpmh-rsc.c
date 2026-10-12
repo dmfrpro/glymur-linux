@@ -333,14 +333,15 @@ static struct tcs_group *get_tcs_for_msg(struct rsc_drv *drv,
 }
 
 /**
- * get_req_from_tcs() - Get a stashed request that was xfering on the given TCS.
+ * take_req_from_tcs() - Take the request that was xfering on the given TCS.
  * @drv:    The RSC controller.
  * @tcs_id: The global ID of this TCS.
  *
  * For ACTIVE_ONLY transfers we want to call back into the client when the
  * transfer finishes. To do this we need the "request" that the client
  * originally provided us. This function grabs the request that we stashed
- * when we started the transfer.
+ * when we started the transfer and clears the slot before the completion
+ * callback can free the request.
  *
  * This only makes sense for ACTIVE_ONLY transfers since those are the only
  * ones we track sending (the only ones we enable interrupts for and the only
@@ -348,16 +349,20 @@ static struct tcs_group *get_tcs_for_msg(struct rsc_drv *drv,
  *
  * Return: The stashed request.
  */
-static const struct tcs_request *get_req_from_tcs(struct rsc_drv *drv,
-						  int tcs_id)
+static const struct tcs_request *take_req_from_tcs(struct rsc_drv *drv,
+						   int tcs_id)
 {
+	const struct tcs_request *req;
 	struct tcs_group *tcs;
 	int i;
 
 	for (i = 0; i < TCS_TYPE_NR; i++) {
 		tcs = &drv->tcs[i];
-		if (tcs->mask & BIT(tcs_id))
-			return tcs->req[tcs_id - tcs->offset];
+		if (tcs->mask & BIT(tcs_id)) {
+			req = tcs->req[tcs_id - tcs->offset];
+			tcs->req[tcs_id - tcs->offset] = NULL;
+			return req;
+		}
 	}
 
 	return NULL;
@@ -448,7 +453,7 @@ static irqreturn_t tcs_tx_done(int irq, void *p)
 	irq_status = readl_relaxed(drv->tcs_base + drv->regs[RSC_DRV_IRQ_STATUS]);
 
 	for_each_set_bit(i, &irq_status, BITS_PER_TYPE(u32)) {
-		req = get_req_from_tcs(drv, i);
+		req = take_req_from_tcs(drv, i);
 		if (WARN_ON(!req))
 			goto skip;
 
