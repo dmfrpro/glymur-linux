@@ -991,6 +991,9 @@
 &swr0 {
 	status = "okay";
 
+	/* Prevention trial only: keep the speaker bus out of runtime suspend. */
+	qcom,keep-runtime-active;
+
 	/* WSA8845, left woofer */
 	left_woofer: speaker@0,0 {
 		compatible = "sdw20217020400";
@@ -1018,6 +1021,9 @@
 
 &swr3 {
 	status = "okay";
+
+	/* Prevention trial only: keep the speaker bus out of runtime suspend. */
+	qcom,keep-runtime-active;
 
 	/* WSA8845, right woofer */
 	right_woofer: speaker@0,0 {
