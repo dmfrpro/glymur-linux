@@ -2014,6 +2014,12 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
+	/* Test-only prevention workaround; userspace can restore power/control. */
+	if (of_machine_is_compatible("asus,zenbook-a16-ux3607oa") &&
+	    of_property_read_bool(dev->of_node, "qcom,keep-runtime-active")) {
+		pm_runtime_forbid(dev);
+		dev_info(dev, "runtime autosuspend disabled for audio prevention trial\n");
+	}
 
 #ifdef CONFIG_DEBUG_FS
 	ctrl->debugfs = debugfs_create_dir("qualcomm-sdw", ctrl->bus.debugfs);
