@@ -2023,6 +2023,7 @@ static void gpi_free_chan_resources(struct dma_chan *chan)
 	gpi_free_ring(&gchan->ch_ring, gpii);
 	vchan_free_chan_resources(&gchan->vc);
 	kfree(gchan->config);
+	gchan->config = NULL;
 
 	write_lock_irq(&gpii->pm_lock);
 	gchan->pm_state = DISABLE_STATE;
