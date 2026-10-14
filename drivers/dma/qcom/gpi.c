@@ -1925,7 +1925,7 @@ static int gpi_ch_init(struct gchan *gchan)
 		dev_err(gpii->gpi_dev->dev, "protocol did not match protocol %u != %u\n",
 			gpii->gchan[0].protocol, gpii->gchan[1].protocol);
 		ret = -EINVAL;
-		goto exit_gpi_init;
+		goto error_free_ch_ring;
 	}
 
 	/* allocate memory for event ring */
@@ -1933,7 +1933,7 @@ static int gpi_ch_init(struct gchan *gchan)
 	ret = gpi_alloc_ring(&gpii->ev_ring, elements,
 			     sizeof(union gpi_event), gpii);
 	if (ret)
-		goto exit_gpi_init;
+		goto error_free_ch_ring;
 
 	/* configure interrupts */
 	write_lock_irq(&gpii->pm_lock);
@@ -1982,8 +1982,16 @@ error_alloc_chan:
 		gpi_reset_chan(&gpii->gchan[i], GPI_CH_CMD_DE_ALLOC);
 error_alloc_ev_ring:
 	gpi_disable_interrupts(gpii);
+	gpi_free_ring(&gpii->ev_ring, gpii);
+	goto exit_gpi_init;
 error_config_int:
 	gpi_free_ring(&gpii->ev_ring, gpii);
+error_free_ch_ring:
+	/* No hardware command has exposed this transfer ring. */
+	gpi_free_ring(&gchan->ch_ring, gpii);
+	write_lock_irq(&gpii->pm_lock);
+	gchan->pm_state = DISABLE_STATE;
+	write_unlock_irq(&gpii->pm_lock);
 exit_gpi_init:
 	return ret;
 }
