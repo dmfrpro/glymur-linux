@@ -1996,13 +1996,13 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 					qcom_swrm_all_slaves_online(ctrl),
 					msecs_to_jiffies(TIMEOUT_MS))) {
 			qcom_swrm_log_boot_slaves(ctrl);
-			dev_err(dev, "boot enumeration failed: slaves still missing\n");
-			ret = -ETIMEDOUT;
-			goto err_master_add;
+			/* Reset suppliers may be queued behind this probe on the same worker. */
+			dev_info(dev, "boot enumeration pending: allowing deferred codec probes\n");
 		}
 	}
 	qcom_swrm_log_boot_slaves(ctrl);
-	dev_info(dev, "boot enumeration complete: all slaves attached\n");
+	if (qcom_swrm_all_slaves_online(ctrl))
+		dev_info(dev, "boot enumeration complete: all slaves attached\n");
 	ret = qcom_swrm_register_dais(ctrl);
 	if (ret)
 		goto err_master_add;
