@@ -2385,7 +2385,6 @@ static int a6xx_gmu_wrapper_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device_n
 	}
 
 	devres_close_group(gmu->dev, gmu);
-	mutex_init(&gmu->lock);
 	gmu->initialized = true;
 
 	return 0;
@@ -2611,7 +2610,6 @@ static int a6xx_gmu_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device_node *nod
 	a6xx_gmu_rpmh_init(gmu);
 
 	devres_close_group(gmu->dev, gmu);
-	mutex_init(&gmu->lock);
 	gmu->initialized = true;
 
 	return 0;
