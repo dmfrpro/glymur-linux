@@ -12,9 +12,12 @@
 #include <linux/phy/phy.h>
 #include <linux/delay.h>
 #include <linux/string_choices.h>
+#include <linux/workqueue.h>
 #include <drm/display/drm_dp_aux_bus.h>
 #include <drm/display/drm_hdmi_audio_helper.h>
+#include <drm/drm_connector.h>
 #include <drm/drm_edid.h>
+#include <drm/drm_probe_helper.h>
 #include <drm/drm_panel.h>
 
 #include "msm_drv.h"
@@ -68,6 +71,10 @@ struct msm_dp_display_private {
 
 	/* wait for audio signaling */
 	struct completion audio_comp;
+
+	/* failed .atomic_enable() reporting */
+	struct work_struct link_status_work;
+	bool link_failure_reported;
 
 	/* HPD IRQ handling */
 	spinlock_t irq_thread_lock;
@@ -466,6 +473,9 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
 
 	guard(mutex)(&dp->plugged_lock);
 
+	/* Not on plug: that also runs on every connector probe */
+	WRITE_ONCE(dp->link_failure_reported, false);
+
 	dp->panel->video_test = false;
 
 	/*
@@ -649,6 +659,53 @@ static int msm_dp_display_set_mode(struct msm_dp *msm_dp_display,
 	return 0;
 }
 
+static void msm_dp_display_link_status_work(struct work_struct *work)
+{
+	struct msm_dp_display_private *dp =
+		container_of(work, struct msm_dp_display_private, link_status_work);
+	struct drm_connector *connector = dp->msm_dp_display.connector;
+	struct drm_device *drm = connector->dev;
+
+	drm_dbg_dp(drm, "[CONNECTOR:%d:%s] link-status BAD\n",
+		   connector->base.id, connector->name);
+
+	/* Keep probing out while the property changes, as i915 does */
+	mutex_lock(&drm->mode_config.mutex);
+	drm_connector_set_link_status_property(connector,
+					       DRM_MODE_LINK_STATUS_BAD);
+	mutex_unlock(&drm->mode_config.mutex);
+
+	drm_kms_helper_connector_hotplug_event(connector);
+
+	drm_connector_put(connector);
+}
+
+/*
+ * .atomic_enable() cannot fail, so set link-status BAD and let userspace retry
+ * the modeset. Only once until an unplug or a good enable: the link training
+ * fallbacks have run already, so the retry has no smaller link to offer.
+ * The commit may hold connection_mutex, hence the work item.
+ */
+static void msm_dp_display_report_enable_failure(struct msm_dp_display_private *dp)
+{
+	struct drm_connector *connector = dp->msm_dp_display.connector;
+
+	if (dp->msm_dp_display.is_edp || !connector)
+		return;
+
+	if (READ_ONCE(dp->link_failure_reported)) {
+		drm_dbg_dp(dp->drm_dev,
+			   "[CONNECTOR:%d:%s] enable failed again, not reported\n",
+			   connector->base.id, connector->name);
+		return;
+	}
+	WRITE_ONCE(dp->link_failure_reported, true);
+
+	drm_connector_get(connector);
+	if (!schedule_work(&dp->link_status_work))
+		drm_connector_put(connector);
+}
+
 int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 {
 	struct msm_dp_display_private *dp;
@@ -681,7 +738,6 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 		rc = msm_dp_ctrl_on_link(dp->ctrl, dp->panel);
 		if (rc) {
 			DRM_ERROR("Failed link training (rc=%d)\n", rc);
-			// TODO: schedule drm_connector_set_link_status_property()
 			goto err_pm_put;
 		}
 		link_prepared = true;
@@ -1360,6 +1416,7 @@ static int msm_dp_display_probe(struct platform_device *pdev)
 	dp->msm_dp_display.msm_dp_audio = dp->audio;
 
 	init_completion(&dp->audio_comp);
+	INIT_WORK(&dp->link_status_work, msm_dp_display_link_status_work);
 
 	platform_set_drvdata(pdev, &dp->msm_dp_display);
 
@@ -1601,8 +1658,10 @@ void msm_dp_display_atomic_pre_enable(struct msm_dp *msm_dp_display,
 	}
 
 	rc = msm_dp_display_prepare_link(msm_dp_display);
-	if (rc)
+	if (rc) {
 		DRM_ERROR("DP display prepare failed, rc=%d\n", rc);
+		msm_dp_display_report_enable_failure(dp);
+	}
 }
 
 void msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
@@ -1616,8 +1675,12 @@ void msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
 
 	if (msm_dp_display->link_ready) {
 		rc = msm_dp_display_enable(dp, msm_dp_panel, slots);
-		if (rc)
+		if (rc) {
 			DRM_ERROR("DP display enable failed, rc=%d\n", rc);
+			msm_dp_display_report_enable_failure(dp);
+		} else {
+			WRITE_ONCE(dp->link_failure_reported, false);
+		}
 
 		rc = msm_dp_display_post_enable(msm_dp_display);
 		if (rc) {
