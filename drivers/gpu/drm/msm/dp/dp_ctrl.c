@@ -188,19 +188,6 @@ static int msm_dp_aux_link_configure(struct drm_dp_aux *aux,
 		return err < 0 ? err : -EIO;
 
 	if (link->use_rate_set) {
-		/*
-		 * Per eDP 1.4b, LINK_RATE_SET is only consulted while
-		 * LINK_BW_SET reads 00h, so the legacy selector has to be
-		 * cleared before the rate-set one is written. Drivers that
-		 * never touch LINK_BW_SET get this for free; we cannot assume
-		 * it, because firmware may have trained the panel and left its
-		 * own selection behind (on the ASUS Zenbook A16 the UEFI
-		 * leaves DP_LINK_BW_5_4 there).
-		 */
-		err = drm_dp_dpcd_writeb(aux, DP_LINK_BW_SET, 0);
-		if (err != 1)
-			return err < 0 ? err : -EIO;
-
 		DRM_DEBUG_DP("using LINK_RATE_SET: 0x%02x", link->rate_set);
 		err = drm_dp_dpcd_writeb(aux, DP_LINK_RATE_SET, link->rate_set);
 	} else {
