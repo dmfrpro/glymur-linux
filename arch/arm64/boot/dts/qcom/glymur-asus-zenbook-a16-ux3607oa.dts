@@ -2342,3 +2342,7 @@
 		};
 	};
 };
+
+&cam_mclk4_default {
+	drive-strength = <6>;
+};
