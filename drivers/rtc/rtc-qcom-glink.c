@@ -606,6 +606,17 @@ static const struct rtc_class_ops qcom_rtc_glink_rtc_ops = {
 	.alarm_irq_enable = qcom_rtc_glink_alarm_irq_enable,
 };
 
+/*
+ * Without set_time the NTP hardware clock sync treats the RTC as read-only
+ * and stops retrying; a set_time that fails is retried every two seconds.
+ */
+static const struct rtc_class_ops qcom_rtc_glink_ro_ops = {
+	.read_time = qcom_rtc_glink_read_time,
+	.read_alarm = qcom_rtc_glink_read_alarm,
+	.set_alarm = qcom_rtc_glink_set_alarm_dev,
+	.alarm_irq_enable = qcom_rtc_glink_alarm_irq_enable,
+};
+
 static const struct of_device_id qcom_rtc_glink_of_variants[] = {
 	{ .compatible = "qcom,glymur-pmic-glink" },
 	{}
@@ -652,7 +663,8 @@ static int qcom_rtc_glink_probe(struct auxiliary_device *adev,
 		return dev_err_probe(dev, PTR_ERR(rtc_glink->rtc),
 				     "failed to allocate RTC device\n");
 
-	rtc_glink->rtc->ops      = &qcom_rtc_glink_rtc_ops;
+	rtc_glink->rtc->ops      = rtc_glink->allow_set_time ? &qcom_rtc_glink_rtc_ops :
+							    &qcom_rtc_glink_ro_ops;
 	rtc_glink->rtc->range_min = 0;
 	rtc_glink->rtc->range_max = U32_MAX;
 
