@@ -867,6 +867,7 @@ static const struct v4l2_subdev_video_ops hm1092_video_ops = {
 
 static const struct v4l2_subdev_pad_ops hm1092_pad_ops = {
 	.get_fmt = v4l2_subdev_get_fmt,
+	.set_fmt = v4l2_subdev_get_fmt,
 	.enum_mbus_code = hm1092_enum_mbus_code,
 	.enum_frame_size = hm1092_enum_frame_size,
 	.get_selection = hm1092_get_selection,
