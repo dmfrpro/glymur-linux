@@ -866,8 +866,18 @@ static const struct v4l2_subdev_video_ops hm1092_video_ops = {
 	.s_stream = v4l2_subdev_s_stream_helper,
 };
 
+/* The mode is fixed, so set_fmt just reports the active format. */
+static int hm1092_set_fmt(struct v4l2_subdev *sd,
+			  const struct v4l2_subdev_client_info *ci,
+			  struct v4l2_subdev_state *state,
+			  struct v4l2_subdev_format *fmt)
+{
+	return v4l2_subdev_get_fmt(sd, state, fmt);
+}
+
 static const struct v4l2_subdev_pad_ops hm1092_pad_ops = {
 	.get_fmt = v4l2_subdev_get_fmt,
+	.set_fmt = hm1092_set_fmt,
 	.enum_mbus_code = hm1092_enum_mbus_code,
 	.enum_frame_size = hm1092_enum_frame_size,
 	.get_selection = hm1092_get_selection,
