@@ -456,3 +456,7 @@ void __exit adreno_unregister(void)
 	adreno_gmu_unregister();
 	platform_driver_unregister(&adreno_driver);
 }
+
+/* Adreno X2 (gen80100, Glymur), loaded from qcom/ by adreno_request_fw() */
+MODULE_FIRMWARE("qcom/gen80100_sqe.fw");
+MODULE_FIRMWARE("qcom/gen80100_gmu.bin");
