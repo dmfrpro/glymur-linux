@@ -1073,3 +1073,5 @@ static gpr_driver_t apm_driver = {
 module_gpr_driver(apm_driver);
 MODULE_DESCRIPTION("Audio Process Manager");
 MODULE_LICENSE("GPL");
+/* Asus Zenbook A16 AudioReach topology: qcom/<driver>/<card model>-tplg.bin */
+MODULE_FIRMWARE("qcom/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA-tplg.bin");

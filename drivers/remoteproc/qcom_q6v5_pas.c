@@ -1924,3 +1924,5 @@ static struct platform_driver qcom_pas_driver = {
 module_platform_driver(qcom_pas_driver);
 MODULE_DESCRIPTION("Qualcomm Peripheral Authentication Service remoteproc driver");
 MODULE_LICENSE("GPL v2");
+/* Asus Zenbook A16 ADSP/CDSP images, named by firmware-name in its DT */
+MODULE_FIRMWARE("qcom/glymur/ASUSTeK/UX3607OA/*");
