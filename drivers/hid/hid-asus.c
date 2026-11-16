@@ -39,6 +39,11 @@ MODULE_AUTHOR("Victor Vlasenko <victor.vlasenko@sysgears.com>");
 MODULE_AUTHOR("Frederik Wenigwieser <frederik.wenigwieser@gmail.com>");
 MODULE_DESCRIPTION("Asus HID Keyboard and TouchPad");
 
+static int fnlock_default = -1;
+module_param(fnlock_default, int, 0444);
+MODULE_PARM_DESC(fnlock_default,
+		 "Fn lock at probe: -1 = device default, 0 = off (media keys), 1 = on (F1-F12)");
+
 #define T100_TPAD_INTF 2
 #define MEDION_E1239T_TPAD_INTF 1
 
@@ -1344,8 +1349,12 @@ static int asus_input_configured(struct hid_device *hdev, struct hid_input *hi)
 		 * session expect. Forcing Fn lock on makes F1-F12 send plain
 		 * function keys and silently breaks every media binding.
 		 * Fn+Esc still toggles it at runtime via asus_event().
+		 * fnlock_default overrides the device default.
 		 */
 		bool on = !(drvdata->quirks & QUIRK_FN_LOCK_DEFAULT_OFF);
+
+		if (fnlock_default >= 0)
+			on = fnlock_default;
 
 		if (asus_kbd_fn_lock_set(drvdata, on))
 			hid_warn(hdev, "Error while setting FN lock to %s\n",
