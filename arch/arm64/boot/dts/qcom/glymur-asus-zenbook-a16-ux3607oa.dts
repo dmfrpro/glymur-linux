@@ -924,6 +924,22 @@
 	};
 };
 
+&iris {
+	/* OEM-signed VPU firmware from the ASUS Windows driver package */
+	firmware-name = "qcom/glymur/ASUSTeK/UX3607OA/qcvss8480.mbn";
+
+	status = "okay";
+
+	/*
+	 * Linux runs at EL2 here (no Qualcomm hypervisor), so iris has to map
+	 * the firmware into the VPU IOMMU and hand the metadata to TrustZone
+	 * through the SHM bridge itself. Same stream as on the CRD.
+	 */
+	video-firmware {
+		iommus = <&apps_smmu 0x19e2 0x0>;
+	};
+};
+
 &pmh0110_f_e0_gpios {
 	misc_3p3_reg_en: misc-3p3-reg-en-state {
 		pins = "gpio6";
