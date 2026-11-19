@@ -460,6 +460,11 @@ static void pmic_glink_altmode_sc8180xp_notify(struct pmic_glink_altmode *altmod
 	queue_work(system_freezable_wq, &alt_port->work);
 }
 
+/*
+ * 0 normal, 1 reverse, 2 no connection. Firmware that got the versioned
+ * PAN_EN also sets bit 5 (32/33/34), so only the low bits are the orientation.
+ */
+#define SC8280XP_ORIENTATION_MASK	GENMASK(1, 0)
 #define SC8280XP_DPAM_MASK	0x3f
 #define SC8280XP_HPD_STATE_MASK BIT(6)
 #define SC8280XP_HPD_IRQ_MASK	BIT(7)
@@ -483,7 +488,7 @@ static void pmic_glink_altmode_sc8280xp_notify(struct pmic_glink_altmode *altmod
 	notify = data;
 
 	port = notify->port_idx;
-	orientation = notify->orientation;
+	orientation = FIELD_GET(SC8280XP_ORIENTATION_MASK, notify->orientation);
 
 	if (port >= ARRAY_SIZE(altmode->ports) || !altmode->ports[port].altmode) {
 		dev_dbg(altmode->dev, "notification on undefined port %d\n", port);
