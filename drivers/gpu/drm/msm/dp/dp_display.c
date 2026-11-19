@@ -1331,9 +1331,33 @@ static int msm_dp_pm_runtime_resume(struct device *dev)
 	return 0;
 }
 
+static int msm_dp_pm_suspend(struct device *dev)
+{
+	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
+
+	/*
+	 * External DP keeps its PHY on while a sink is plugged in, but the
+	 * PHY loses its setup in system sleep. Turn it off here, so detect or
+	 * atomic_enable sets it up again after resume. Otherwise AUX is dead
+	 * after resume and the display does not come back.
+	 * HPD is already off (drm_mode_config_helper_suspend in prepare).
+	 */
+	if (!dp->msm_dp_display.is_edp) {
+		guard(mutex)(&dp->plugged_lock);
+
+		/* phy_exit touches controller registers: core clocks on */
+		if (dp->phy_initialized && !pm_runtime_resume_and_get(dev)) {
+			msm_dp_display_host_phy_exit(dp);
+			pm_runtime_put_sync(dev);
+		}
+	}
+
+	return pm_runtime_force_suspend(dev);
+}
+
 static const struct dev_pm_ops msm_dp_pm_ops = {
 	SET_RUNTIME_PM_OPS(msm_dp_pm_runtime_suspend, msm_dp_pm_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+	SET_SYSTEM_SLEEP_PM_OPS(msm_dp_pm_suspend,
 				pm_runtime_force_resume)
 };
 
