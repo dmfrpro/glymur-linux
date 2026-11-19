@@ -4471,6 +4471,19 @@ static int qmp_combo_usb_init(struct phy *phy)
 		return ret;
 
 	ret = qmp_combo_usb_power_on(phy);
+
+	/*
+	 * In DP-only mode all four lanes belong to DP, so the USB3 PCS never
+	 * reports ready. Its PLL still has to run: dwc3 needs the pipe clock
+	 * for its core soft reset, even when only USB2 is used. Keep it
+	 * powered; qmp_combo_typec_mux_set() sets the PHY up again when the
+	 * port switches to a USB mode.
+	 */
+	if (ret == -ETIMEDOUT && qmp->qmpphy_mode == QMPPHY_MODE_DP_ONLY) {
+		dev_info(qmp->dev, "DP-only mode: USB3 not available, USB2 only\n");
+		ret = 0;
+	}
+
 	if (ret) {
 		qmp_combo_com_exit(qmp, false);
 		return ret;
@@ -4495,15 +4508,19 @@ static int qmp_combo_usb_exit(struct phy *phy)
 		return 0;
 	}
 
-	ret = qmp_combo_usb_power_off(phy);
-	if (ret)
-		return ret;
+	/* usb_init_count is 0 while the USB3 part is off (DP-only mode) */
+	if (qmp->usb_init_count) {
+		ret = qmp_combo_usb_power_off(phy);
+		if (ret)
+			return ret;
+	}
 
 	ret = qmp_combo_com_exit(qmp, false);
 	if (ret)
 		return ret;
 
-	qmp->usb_init_count--;
+	if (qmp->usb_init_count)
+		qmp->usb_init_count--;
 
 	return 0;
 }
