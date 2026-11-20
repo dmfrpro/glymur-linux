@@ -13,7 +13,12 @@
 #include "mhi.h"
 #include "pci.h"
 
-#define MHI_TIMEOUT_DEFAULT_MS	90000
+/*
+ * A healthy device reaches mission mode within ~2 s (boot and resume).
+ * Resume waits for this synchronously, so a device that will never come up
+ * (e.g. after it lost power in a long s2idle) must not stall it for 90 s.
+ */
+#define MHI_TIMEOUT_DEFAULT_MS	10000
 #define OTP_INVALID_BOARD_ID	0xFFFF
 #define OTP_VALID_DUALMAC_BOARD_ID_MASK		0x1000
 #define MHI_CB_INVALID	0xff
