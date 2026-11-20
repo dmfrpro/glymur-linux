@@ -1775,14 +1775,71 @@ static __maybe_unused int ath12k_pci_pm_suspend(struct device *dev)
 	return ret;
 }
 
+struct ath12k_pci_rescan {
+	struct pci_dev *pdev;
+	struct work_struct work;
+};
+
+static void ath12k_pci_rescan_work(struct work_struct *work)
+{
+	struct ath12k_pci_rescan *rescan =
+		container_of(work, struct ath12k_pci_rescan, work);
+	struct pci_dev *pdev = rescan->pdev;
+	struct pci_bus *bus;
+
+	pci_lock_rescan_remove();
+
+	/* something else removed the device already */
+	bus = pdev->bus;
+	if (bus) {
+		pci_info(pdev, "re-enumerating after failed resume\n");
+		pci_stop_and_remove_bus_device(pdev);
+		pci_rescan_bus(bus->parent ? bus->parent : bus);
+	}
+
+	pci_unlock_rescan_remove();
+
+	pci_dev_put(pdev);
+	kfree(rescan);
+	module_put(THIS_MODULE);
+}
+
+/*
+ * Sometimes the device's boot loader does not take the firmware image after
+ * resume ("MHI did not load image over BHI"), and the driver is left in a
+ * state where every later resume fails too. Rebinding the driver does not
+ * help; removing and rescanning the PCI device does. Do that once the
+ * system resume is done: the freezable workqueue runs only after the tasks
+ * are thawed.
+ */
+static void ath12k_pci_schedule_rescan(struct pci_dev *pdev)
+{
+	struct ath12k_pci_rescan *rescan;
+
+	if (!try_module_get(THIS_MODULE))
+		return;
+
+	rescan = kzalloc_obj(*rescan);
+	if (!rescan) {
+		module_put(THIS_MODULE);
+		return;
+	}
+
+	rescan->pdev = pci_dev_get(pdev);
+	INIT_WORK(&rescan->work, ath12k_pci_rescan_work);
+	queue_work(system_freezable_wq, &rescan->work);
+}
+
 static __maybe_unused int ath12k_pci_pm_resume(struct device *dev)
 {
 	struct ath12k_base *ab = dev_get_drvdata(dev);
 	int ret;
 
 	ret = ath12k_core_resume(ab);
-	if (ret)
+	if (ret) {
 		ath12k_warn(ab, "failed to resume core: %d\n", ret);
+		ath12k_pci_schedule_rescan(to_pci_dev(dev));
+	}
 
 	return ret;
 }
