@@ -193,6 +193,7 @@ int ath12k_core_resume_early(struct ath12k_base *ab)
 
 	reinit_completion(&ab->restart_completed);
 	ret = ath12k_hif_power_up(ab);
+	ab->hif_resume_failed = ret != 0;
 	if (ret)
 		ath12k_warn(ab, "failed to power up hif during resume: %d\n", ret);
 
@@ -208,6 +209,10 @@ int ath12k_core_resume(struct ath12k_base *ab)
 	ret = ath12k_core_continue_suspend_resume(ab);
 	if (ret <= 0)
 		return ret;
+
+	/* the restart can't complete if the device never powered up */
+	if (ab->hif_resume_failed)
+		return -EIO;
 
 	time_left = wait_for_completion_timeout(&ab->restart_completed,
 						ATH12K_RESET_TIMEOUT_HZ);

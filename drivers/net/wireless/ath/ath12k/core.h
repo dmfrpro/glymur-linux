@@ -1104,6 +1104,8 @@ struct ath12k_base {
 	} fw;
 
 	struct completion restart_completed;
+	/* set by resume_early when the device did not come up */
+	bool hif_resume_failed;
 
 #ifdef CONFIG_ACPI
 
