@@ -5808,7 +5808,6 @@ static const struct camss_resources x1e80100_resources = {
 	.vfe_num = ARRAY_SIZE(vfe_res_x1e80100),
 };
 
-/* shortcut: expose only CSID0/VFE0 until secure resource ownership is resolved. */
 static const struct camss_resources glymur_resources = {
 	.version = CAMSS_X1E80100,
 	.pd_name = "top",
@@ -5820,9 +5819,9 @@ static const struct camss_resources glymur_resources = {
 	.icc_res = icc_res_x1e80100,
 	.icc_path_num = ARRAY_SIZE(icc_res_x1e80100),
 	.csiphy_num = ARRAY_SIZE(csiphy_res_x1e80100),
-	.tpg_num = 0,
-	.csid_num = 1,
-	.vfe_num = 1,
+	.tpg_num = ARRAY_SIZE(tpg_res_x1e80100),
+	.csid_num = ARRAY_SIZE(csid_res_x1e80100),
+	.vfe_num = ARRAY_SIZE(vfe_res_x1e80100),
 };
 
 static const struct of_device_id camss_dt_match[] = {
