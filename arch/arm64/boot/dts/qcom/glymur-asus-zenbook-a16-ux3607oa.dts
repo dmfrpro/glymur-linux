@@ -975,6 +975,20 @@
 	};
 };
 
+&dmic01_default {
+	clk-pins {
+		drive-strength = <4>;
+		bias-pull-down;
+		slew-rate = <1>;
+	};
+
+	data-pins {
+		drive-strength = <4>;
+		bias-pull-down;
+		slew-rate = <1>;
+	};
+};
+
 &lpass_vamacro {
 	vdd-micb-supply = <&vreg_l1b_e0>;
 
