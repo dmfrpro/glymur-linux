@@ -75,6 +75,26 @@ void iris_helper_buffers_done(struct iris_inst *inst, unsigned int type,
 	}
 }
 
+/* Firmware that misses a response answers no session any more: reload it. */
+static void iris_handle_session_timeout(struct iris_inst *inst)
+{
+	struct iris_core *core = inst->core;
+	struct iris_inst *other;
+
+	dev_err(core->dev, "session %#x timed out, reloading the firmware\n",
+		inst->session_id);
+
+	iris_inst_change_state(inst, IRIS_INST_ERROR);
+
+	mutex_lock(&core->lock);
+	core->state = IRIS_CORE_ERROR;
+	list_for_each_entry(other, &core->instances, list)
+		iris_inst_change_state(other, IRIS_INST_ERROR);
+	mutex_unlock(&core->lock);
+
+	schedule_delayed_work(&core->sys_error_handler, msecs_to_jiffies(10));
+}
+
 int iris_wait_for_session_response(struct iris_inst *inst, bool is_flush)
 {
 	struct completion *done;
@@ -86,7 +106,7 @@ int iris_wait_for_session_response(struct iris_inst *inst, bool is_flush)
 	ret = wait_for_completion_timeout(done, msecs_to_jiffies(HW_RESPONSE_TIMEOUT_VALUE));
 	mutex_lock(&inst->lock);
 	if (!ret) {
-		iris_inst_change_state(inst, IRIS_INST_ERROR);
+		iris_handle_session_timeout(inst);
 		return -ETIMEDOUT;
 	}
 
