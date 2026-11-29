@@ -96,14 +96,31 @@ static ssize_t oem_pk_hash_show(struct device *dev,
 	struct mhi_device *mhi_dev = to_mhi_device(dev);
 	struct mhi_controller *mhi_cntrl = mhi_dev->mhi_cntrl;
 	u32 hash_segment[MHI_MAX_OEM_PK_HASH_SEGMENTS];
-	int i, cnt = 0, ret;
+	int i, cnt = 0, ret = 0;
+
+	/*
+	 * The attribute exists as soon as the controller is registered, but
+	 * the BHI registers are only valid between power up and power down.
+	 * Before that mhi_cntrl->bhi is NULL, and the read goes to the
+	 * controller's read_reg() with a bogus address. The power state is
+	 * held stable by pm_mutex.
+	 */
+	mutex_lock(&mhi_cntrl->pm_mutex);
+	if (!mhi_cntrl->bhi || !MHI_REG_ACCESS_VALID(mhi_cntrl->pm_state)) {
+		mutex_unlock(&mhi_cntrl->pm_mutex);
+		return -ENODEV;
+	}
 
 	for (i = 0; i < MHI_MAX_OEM_PK_HASH_SEGMENTS; i++) {
 		ret = mhi_read_reg(mhi_cntrl, mhi_cntrl->bhi, BHI_OEMPKHASH(i), &hash_segment[i]);
-		if (ret) {
-			dev_err(dev, "Could not capture OEM PK HASH\n");
-			return ret;
-		}
+		if (ret)
+			break;
+	}
+	mutex_unlock(&mhi_cntrl->pm_mutex);
+
+	if (ret) {
+		dev_err(dev, "Could not capture OEM PK HASH\n");
+		return ret;
 	}
 
 	for (i = 0; i < MHI_MAX_OEM_PK_HASH_SEGMENTS; i++)
