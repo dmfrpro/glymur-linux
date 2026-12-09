@@ -4432,7 +4432,7 @@ static int qmp_combo_dp_power_on(struct phy *phy)
 	void __iomem *tx2 = qmp->dp_tx2;
 	int ret;
 
-	mutex_lock(&qmp->phy_mutex);
+	guard(mutex)(&qmp->phy_mutex);
 
 	qmp_combo_dp_serdes_init(qmp);
 
@@ -4445,17 +4445,15 @@ static int qmp_combo_dp_power_on(struct phy *phy)
 	/* Configure link rate, swing, etc. */
 	ret = cfg->configure_dp_phy(qmp);
 	if (ret) {
+		dev_err(qmp->dev, "DP PHY configuration failed: %d\n", ret);
 		writel(DP_PHY_PD_CTL_PSR_PWRDN,
 		       qmp->dp_dp_phy + QSERDES_DP_PHY_PD_CTL);
-		goto out_unlock;
+		return ret;
 	}
 
 	qmp->dp_powered_on = true;
 
-out_unlock:
-	mutex_unlock(&qmp->phy_mutex);
-
-	return ret;
+	return 0;
 }
 
 static int qmp_combo_dp_power_off(struct phy *phy)
