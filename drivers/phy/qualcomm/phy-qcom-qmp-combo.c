@@ -16,6 +16,7 @@
 #include <linux/of_graph.h>
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
 #include <linux/slab.h>
@@ -4219,6 +4220,10 @@ static int qmp_combo_com_init(struct qmp_combo *qmp, bool force)
 	qphy_setbits(pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL],
 			SW_PWRDN);
 
+	/* Keep the PHY active while initialized so pipe_clk stays on for dwc3 */
+	if (!force)
+		pm_runtime_get_noresume(qmp->dev);
+
 	return 0;
 
 err_disable_clocks:
@@ -4247,6 +4252,9 @@ static int qmp_combo_com_exit(struct qmp_combo *qmp, bool force)
 	clk_bulk_disable_unprepare(qmp->num_clks, qmp->clks);
 
 	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
+
+	if (!force)
+		pm_runtime_put(qmp->dev);
 
 	return 0;
 }
@@ -5133,6 +5141,11 @@ static int qmp_combo_typec_switch_set(struct typec_switch_dev *sw,
 	if (orientation == qmp->orientation || orientation == TYPEC_ORIENTATION_NONE)
 		return 0;
 
+	/* com_exit/com_init below need the clocks running, not runtime suspended */
+	PM_RUNTIME_ACQUIRE(qmp->dev, pm);
+	if (PM_RUNTIME_ACQUIRE_ERR(&pm))
+		return -ENXIO;
+
 	guard(mutex)(&qmp->phy_mutex);
 	qmp->orientation = orientation;
 
@@ -5177,6 +5190,11 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_s
 	struct qmp_combo *qmp = typec_mux_get_drvdata(mux);
 	enum qmpphy_mode new_mode;
 	unsigned int svid;
+
+	/* com_exit/com_init below need the clocks running, not runtime suspended */
+	PM_RUNTIME_ACQUIRE(qmp->dev, pm);
+	if (PM_RUNTIME_ACQUIRE_ERR(&pm))
+		return -ENXIO;
 
 	guard(mutex)(&qmp->phy_mutex);
 
@@ -5679,6 +5697,16 @@ static int qmp_combo_probe(struct platform_device *pdev)
 		goto err_node_put;
 
 	/*
+	 * Register the pure-software PHY clocks before enabling runtime PM so
+	 * they do not acquire a circular runtime PM dependency on this device
+	 * (pipe_clk's parent is pipe_clk_fixed, so clk_prepare(pipe_clk) inside
+	 * qmp_combo_runtime_resume() would otherwise deadlock on rpm_resume()).
+	 */
+	ret = qmp_combo_register_clocks(qmp, usb_np, dp_np);
+	if (ret)
+		goto err_node_put;
+
+	/*
 	 * Enable runtime PM before creating the PHYs, phy_create() only enables
 	 * it on the PHY devices if already enabled on the parent. Hold a usage
 	 * reference so callbacks cannot run until the PHY is ready.
@@ -5693,10 +5721,6 @@ static int qmp_combo_probe(struct platform_device *pdev)
 	 * it using power/control in sysfs.
 	 */
 	pm_runtime_forbid(dev);
-
-	ret = qmp_combo_register_clocks(qmp, usb_np, dp_np);
-	if (ret)
-		goto err_pm_put;
 
 	qmp->usb_phy = devm_phy_create(dev, usb_np, &qmp_combo_usb_phy_ops);
 	if (IS_ERR(qmp->usb_phy)) {
