@@ -8748,14 +8748,18 @@ static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 		    (BIT_ULL(NL80211_STA_INFO_TX_BYTES) |
 		     BIT_ULL(NL80211_STA_INFO_TX_BYTES64))) {
 			sinfo->tx_bytes += link_sinfo->tx_bytes;
-			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_BYTES);
+			sinfo->filled |= link_sinfo->filled &
+				(BIT_ULL(NL80211_STA_INFO_TX_BYTES) |
+				 BIT_ULL(NL80211_STA_INFO_TX_BYTES64));
 		}
 
 		if (link_sinfo->filled &
 		    (BIT_ULL(NL80211_STA_INFO_RX_BYTES) |
-		     BIT_ULL(NL80211_STA_INFO_TX_BYTES64))) {
+		     BIT_ULL(NL80211_STA_INFO_RX_BYTES64))) {
 			sinfo->rx_bytes += link_sinfo->rx_bytes;
-			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_BYTES);
+			sinfo->filled |= link_sinfo->filled &
+				(BIT_ULL(NL80211_STA_INFO_RX_BYTES) |
+				 BIT_ULL(NL80211_STA_INFO_RX_BYTES64));
 		}
 
 		if (link_sinfo->filled &
