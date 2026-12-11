@@ -12975,13 +12975,14 @@ int ath12k_mac_wait_tx_complete(struct ath12k *ar)
 void ath12k_mac_op_flush(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 			 u32 queues, bool drop)
 {
+	struct ath12k *flushed[ATH12K_GROUP_MAX_RADIO];
 	struct ath12k_hw *ah = ath12k_hw_to_ah(hw);
 	struct ath12k_link_vif *arvif;
 	struct ath12k_vif *ahvif;
+	int i, n_flushed = 0;
 	unsigned long links;
 	struct ath12k *ar;
 	u8 link_id;
-	int i;
 
 	lockdep_assert_wiphy(hw->wiphy);
 
@@ -13001,9 +13002,23 @@ void ath12k_mac_op_flush(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	ahvif = ath12k_vif_to_ahvif(vif);
 	links = ahvif->links_map;
 	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
+		bool seen = false;
+
 		arvif = wiphy_dereference(hw->wiphy, ahvif->link[link_id]);
 		if (!(arvif && arvif->ar))
 			continue;
+
+		for (i = 0; i < n_flushed; i++) {
+			if (flushed[i] == arvif->ar) {
+				seen = true;
+				break;
+			}
+		}
+		if (seen)
+			continue;
+
+		if (n_flushed < ARRAY_SIZE(flushed))
+			flushed[n_flushed++] = arvif->ar;
 
 		ath12k_mac_flush(arvif->ar);
 	}
