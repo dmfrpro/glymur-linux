@@ -8716,14 +8716,13 @@ nla_put_failure:
 
 static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 {
+	bool signal_set = false, signal_avg_set = false;
 	bool txrate_set = false, rxrate_set = false;
 	u32 txrate_inactive_time = U32_MAX;
 	u32 rxrate_inactive_time = U32_MAX;
 	struct link_station_info *link_sinfo;
 	int link_id, init = 0;
 	u32 link_inactive_time;
-
-	sinfo->signal = -99;
 
 	for_each_valid_link(sinfo, link_id) {
 		u32 inactive_time;
@@ -8815,16 +8814,19 @@ static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 
 		/* Update MLO signal, signal_avg as best among links */
 		if ((link_sinfo->filled & BIT_ULL(NL80211_STA_INFO_SIGNAL)) &&
-		    link_sinfo->signal > sinfo->signal) {
+		    (!signal_set || link_sinfo->signal > sinfo->signal)) {
 			sinfo->signal = link_sinfo->signal;
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_SIGNAL);
+			signal_set = true;
 		}
 
 		if ((link_sinfo->filled &
-			BIT_ULL(NL80211_STA_INFO_SIGNAL_AVG)) &&
-		    link_sinfo->signal_avg > sinfo->signal_avg) {
+		     BIT_ULL(NL80211_STA_INFO_SIGNAL_AVG)) &&
+		    (!signal_avg_set ||
+		     link_sinfo->signal_avg > sinfo->signal_avg)) {
 			sinfo->signal_avg = link_sinfo->signal_avg;
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_SIGNAL_AVG);
+			signal_avg_set = true;
 		}
 
 		/* Update MLO inactive_time, bss_param based on least
