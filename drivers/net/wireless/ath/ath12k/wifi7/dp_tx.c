@@ -444,14 +444,14 @@ skip_htt_meta:
 
 	ath12k_wifi7_hal_tx_cmd_desc_setup(ab, hal_tcl_desc, &ti);
 
+	atomic_inc(&dp_pdev->num_tx_pending);
+
 	ath12k_hal_srng_access_end(ab, tcl_ring);
 
 	spin_unlock_bh(&tcl_ring->lock);
 
 	ath12k_dbg_dump(ab, ATH12K_DBG_DP_TX, NULL, "dp tx msdu: ",
 			skb->data, skb->len);
-
-	atomic_inc(&dp_pdev->num_tx_pending);
 
 	return 0;
 
