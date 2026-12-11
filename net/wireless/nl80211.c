@@ -8716,6 +8716,9 @@ nla_put_failure:
 
 static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 {
+	bool txrate_set = false, rxrate_set = false;
+	u32 txrate_inactive_time = U32_MAX;
+	u32 rxrate_inactive_time = U32_MAX;
 	struct link_station_info *link_sinfo;
 	int link_id, init = 0;
 	u32 link_inactive_time;
@@ -8723,6 +8726,8 @@ static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 	sinfo->signal = -99;
 
 	for_each_valid_link(sinfo, link_id) {
+		u32 inactive_time;
+
 		link_sinfo = sinfo->links[link_id];
 		if (!link_sinfo)
 			continue;
@@ -8842,20 +8847,26 @@ static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 			sinfo->filled |= NL80211_STA_BSS_PARAM_BEACON_INTERVAL;
 		}
 
-		/* Update MLO rates as per last updated link rate */
+		inactive_time = (link_sinfo->filled &
+				 BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME)) ?
+				link_sinfo->inactive_time : U32_MAX;
+
+		/* A link may report only one of the two rates. */
 		if ((link_sinfo->filled &
 		     BIT_ULL(NL80211_STA_INFO_TX_BITRATE)) &&
-		    (!init ||
-		     link_inactive_time > link_sinfo->inactive_time)) {
+		    (!txrate_set || inactive_time < txrate_inactive_time)) {
 			sinfo->txrate = link_sinfo->txrate;
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_BITRATE);
+			txrate_inactive_time = inactive_time;
+			txrate_set = true;
 		}
 		if ((link_sinfo->filled &
 		     BIT_ULL(NL80211_STA_INFO_RX_BITRATE)) &&
-		    (!init ||
-		     link_inactive_time > link_sinfo->inactive_time)) {
+		    (!rxrate_set || inactive_time < rxrate_inactive_time)) {
 			sinfo->rxrate = link_sinfo->rxrate;
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_BITRATE);
+			rxrate_inactive_time = inactive_time;
+			rxrate_set = true;
 		}
 
 		if (link_sinfo->filled &
