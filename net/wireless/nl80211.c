@@ -8717,12 +8717,13 @@ nla_put_failure:
 static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 {
 	bool signal_set = false, signal_avg_set = false;
+	bool inactive_set = false, bss_param_set = false;
 	bool txrate_set = false, rxrate_set = false;
 	u32 txrate_inactive_time = U32_MAX;
 	u32 rxrate_inactive_time = U32_MAX;
 	struct link_station_info *link_sinfo;
 	int link_id, init = 0;
-	u32 link_inactive_time;
+	u32 link_inactive_time = 0;
 
 	for_each_valid_link(sinfo, link_id) {
 		u32 inactive_time;
@@ -8834,23 +8835,24 @@ static void cfg80211_sta_set_mld_sinfo(struct station_info *sinfo)
 		 */
 		if ((link_sinfo->filled &
 		     BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME)) &&
-		    (!init ||
-		     link_inactive_time > link_sinfo->inactive_time)) {
+		    (!inactive_set ||
+		     link_sinfo->inactive_time < link_inactive_time)) {
 			link_inactive_time = link_sinfo->inactive_time;
 			sinfo->inactive_time = link_sinfo->inactive_time;
-			sinfo->filled |= NL80211_STA_INFO_INACTIVE_TIME;
+			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME);
+			inactive_set = true;
 		}
 
-		if (link_sinfo->filled & BIT_ULL(NL80211_STA_INFO_BSS_PARAM) &&
-		    (!init ||
-		     sinfo->bss_param.dtim_period >
-		      link_sinfo->bss_param.dtim_period)) {
+		if ((link_sinfo->filled & BIT_ULL(NL80211_STA_INFO_BSS_PARAM)) &&
+		    (!bss_param_set ||
+		     link_sinfo->bss_param.dtim_period <
+		     sinfo->bss_param.dtim_period)) {
 			sinfo->bss_param.dtim_period =
 				link_sinfo->bss_param.dtim_period;
-			sinfo->filled |= NL80211_STA_BSS_PARAM_DTIM_PERIOD;
 			sinfo->bss_param.beacon_interval =
 				link_sinfo->bss_param.beacon_interval;
-			sinfo->filled |= NL80211_STA_BSS_PARAM_BEACON_INTERVAL;
+			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_BSS_PARAM);
+			bss_param_set = true;
 		}
 
 		inactive_time = (link_sinfo->filled &
