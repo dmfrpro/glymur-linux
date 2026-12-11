@@ -1549,6 +1549,7 @@ int ath12k_mac_vdev_stop(struct ath12k_link_vif *arvif)
 	WARN_ON(ar->num_started_vdevs == 0);
 
 	ar->num_started_vdevs--;
+	arvif->chan_tx_pwr = ATH12K_PDEV_TX_POWER_INVALID;
 	ath12k_dbg(ar->ab, ATH12K_DBG_MAC, "vdev %pM stopped, vdev_id %d\n",
 		   ahvif->vif->addr, arvif->vdev_id);
 
@@ -4372,6 +4373,7 @@ static void ath12k_mac_init_arvif(struct ath12k_vif *ahvif,
 
 	arvif->ahvif = ahvif;
 	arvif->link_id = _link_id;
+	arvif->chan_tx_pwr = ATH12K_PDEV_TX_POWER_INVALID;
 
 	/* Protects the datapath stats update on a per link basis */
 	spin_lock_init(&arvif->link_stats_lock);
@@ -5667,6 +5669,7 @@ int ath12k_mac_op_get_txpower(struct ieee80211_hw *hw,
 {
 	struct ath12k_vif *ahvif = ath12k_vif_to_ahvif(vif);
 	struct ath12k_fw_stats_req_params params = {};
+	struct ieee80211_bss_conf *link_conf;
 	struct ath12k_fw_stats_pdev *pdev;
 	struct ath12k_hw *ah = hw->priv;
 	struct ath12k_link_vif *arvif;
@@ -5695,13 +5698,16 @@ int ath12k_mac_op_get_txpower(struct ieee80211_hw *hw,
 		return -EAGAIN;
 
 	/* Limit the requests to Firmware for fetching the tx power */
-	if (ar->chan_tx_pwr != ATH12K_PDEV_TX_POWER_INVALID &&
+	if (arvif->chan_tx_pwr != ATH12K_PDEV_TX_POWER_INVALID &&
 	    time_before(jiffies,
 			msecs_to_jiffies(ATH12K_PDEV_TX_POWER_REFRESH_TIME_MSECS) +
-					 ar->last_tx_power_update))
+					 arvif->last_tx_power_update))
 		goto send_tx_power;
 
-	params.pdev_id = ath12k_mac_get_target_pdev_id(ar);
+	if (ab->hw_params->single_pdev_only && arvif->is_started)
+		params.pdev_id = ath12k_mac_get_target_pdev_id_from_vif(arvif);
+	else
+		params.pdev_id = ath12k_mac_get_target_pdev_id(ar);
 	params.vdev_id = arvif->vdev_id;
 	params.stats_id = WMI_REQUEST_PDEV_STAT;
 	ret = ath12k_mac_get_fw_stats(ar, &params);
@@ -5719,20 +5725,21 @@ int ath12k_mac_op_get_txpower(struct ieee80211_hw *hw,
 	}
 
 	/* tx power reported by firmware is in units of 0.5 dBm */
-	ar->chan_tx_pwr = pdev->chan_tx_power / 2;
+	arvif->chan_tx_pwr = pdev->chan_tx_power / 2;
 	spin_unlock_bh(&ar->data_lock);
-	ar->last_tx_power_update = jiffies;
+	arvif->last_tx_power_update = jiffies;
 	ath12k_fw_stats_reset(ar);
 
 send_tx_power:
-	*dbm = ar->chan_tx_pwr;
+	*dbm = arvif->chan_tx_pwr;
 	ath12k_dbg(ar->ab, ATH12K_DBG_MAC, "txpower fetched from firmware %d dBm\n",
 		   *dbm);
 	return 0;
 
 err_fallback:
-	/* We didn't get txpower from FW. Hence, relying on vif->bss_conf.txpower */
-	*dbm = vif->bss_conf.txpower;
+	/* We didn't get txpower from FW. Rely on link_conf->txpower. */
+	link_conf = ath12k_mac_get_link_bss_conf(arvif);
+	*dbm = link_conf ? link_conf->txpower : vif->bss_conf.txpower;
 	ath12k_dbg(ar->ab, ATH12K_DBG_MAC, "txpower from firmware NaN, reported %d dBm\n",
 		   *dbm);
 	return 0;
@@ -10058,7 +10065,6 @@ static int ath12k_mac_start(struct ath12k *ar)
 	ar->num_created_vdevs = 0;
 	ar->num_peers = 0;
 	ar->allocated_vdev_map = 0;
-	ar->chan_tx_pwr = ATH12K_PDEV_TX_POWER_INVALID;
 
 	spin_lock_bh(&ar->data_lock);
 	ar->incumbent_signal_interference.handling_in_progress = false;
@@ -11453,7 +11459,6 @@ int ath12k_mac_op_add_chanctx(struct ieee80211_hw *hw,
 	 */
 	ar->rx_channel = ctx->def.chan;
 	spin_unlock_bh(&ar->data_lock);
-	ar->chan_tx_pwr = ATH12K_PDEV_TX_POWER_INVALID;
 
 	return 0;
 }
@@ -11483,7 +11488,6 @@ void ath12k_mac_op_remove_chanctx(struct ieee80211_hw *hw,
 	 */
 	ar->rx_channel = NULL;
 	spin_unlock_bh(&ar->data_lock);
-	ar->chan_tx_pwr = ATH12K_PDEV_TX_POWER_INVALID;
 }
 EXPORT_SYMBOL(ath12k_mac_op_remove_chanctx);
 
@@ -11722,6 +11726,7 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 	}
 
 	ar->num_started_vdevs++;
+	arvif->chan_tx_pwr = ATH12K_PDEV_TX_POWER_INVALID;
 	ath12k_dbg(ab, ATH12K_DBG_MAC,  "vdev %pM started, vdev_id %d\n",
 		   ahvif->vif->addr, arvif->vdev_id);
 

@@ -327,6 +327,8 @@ struct ath12k_link_vif {
 
 	struct wmi_wmm_params_all_arg wmm_params;
 	struct list_head list;
+	u32 chan_tx_pwr;
+	unsigned long last_tx_power_update;
 
 	bool is_created;
 	bool is_started;
@@ -669,7 +671,6 @@ struct ath12k {
 	u32 txpower_limit_5g;
 	u32 txpower_scale;
 	u32 power_scale;
-	u32 chan_tx_pwr;
 	u32 rts_threshold;
 	u32 num_stations;
 	u32 max_num_stations;
@@ -790,7 +791,6 @@ struct ath12k {
 	u32 mlo_setup_status;
 	u8 ftm_msgref;
 	struct ath12k_fw_stats fw_stats;
-	unsigned long last_tx_power_update;
 
 	s8 max_allowed_tx_power;
 	struct ath12k_pdev_rssi_offsets rssi_info;
