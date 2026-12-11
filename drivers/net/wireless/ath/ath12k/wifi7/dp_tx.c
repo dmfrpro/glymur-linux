@@ -646,7 +646,11 @@ static void ath12k_wifi7_dp_tx_update_txcompl(struct ath12k_pdev_dp *dp_pdev,
 	spin_lock_bh(&dp->dp_lock);
 
 	ahsta = ath12k_sta_to_ahsta(sta);
-	arsta = &ahsta->deflink;
+	arsta = (sta->valid_links &&
+		 peer->link_id < IEEE80211_MLD_MAX_NUM_LINKS) ?
+		rcu_dereference(ahsta->link[peer->link_id]) : NULL;
+	if (!arsta)
+		arsta = &ahsta->deflink;
 
 	spin_unlock_bh(&dp->dp_lock);
 
