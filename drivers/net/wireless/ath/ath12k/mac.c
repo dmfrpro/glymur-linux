@@ -5201,7 +5201,7 @@ skip_vdev_up:
 				rateidx = 0;
 		}
 
-		if (ar->pdev->cap.supported_bands & WMI_HOST_WLAN_5GHZ_CAP)
+		if (band != NL80211_BAND_2GHZ)
 			rateidx += ATH12K_MAC_FIRST_OFDM_RATE_IDX;
 
 		bitrate = ath12k_legacy_rates[rateidx].bitrate;
