@@ -439,11 +439,9 @@ int ath12k_peer_mlo_link_peers_delete(struct ath12k_vif *ahvif, struct ath12k_st
 	bitmap_zero(registered, IEEE80211_MLD_MAX_NUM_LINKS);
 
 	/*
-	 * Firmware expects delete of all link peers at once before waiting
-	 * for reception of peer unmap or delete responses. Phase 1 registers
-	 * a per-link stack waiter and sends WMI peer delete for every
-	 * link; the resp_event handler matches each response to its
-	 * (vdev_id, addr) waiter on ar->peer_delete_waits.
+	 * Clean up and unassign all link peers before sending any WMI peer
+	 * delete commands so synchronize_rcu() in unassign does not stall
+	 * between link peer delete commands.
 	 */
 	links = ahsta->links_map;
 	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
@@ -462,6 +460,24 @@ int ath12k_peer_mlo_link_peers_delete(struct ath12k_vif *ahvif, struct ath12k_st
 					     &(ath12k_ar_to_ah(ar)->dp_hw),
 					     arvif->vdev_id, arsta->addr,
 					     ar->hw_link_id);
+	}
+
+	/*
+	 * Firmware expects delete of all link peers at once before waiting
+	 * for reception of peer unmap or delete responses. Phase 1 registers
+	 * a per-link waiter and sends WMI peer delete for every link; the
+	 * resp_event handler matches each response to its (vdev_id, addr)
+	 * waiter on ar->peer_delete_waits.
+	 */
+	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
+		arvif = wiphy_dereference(ah->hw->wiphy, ahvif->link[link_id]);
+		arsta = wiphy_dereference(ah->hw->wiphy, ahsta->link[link_id]);
+		if (!arvif || !arsta)
+			continue;
+
+		ar = arvif->ar;
+		if (!ar)
+			continue;
 
 		ath12k_peer_delete_wait_register(ar, &waits[link_id],
 						 arvif->vdev_id, arsta->addr);
@@ -480,10 +496,12 @@ int ath12k_peer_mlo_link_peers_delete(struct ath12k_vif *ahvif, struct ath12k_st
 	}
 
 	/*
-	 * Phase 2: wait for unmap + delete_resp on each registered link
-	 * and tear down the waiter.
+	 * Phase 2: wait for unmap + delete_resp on each registered link.
+	 * Keep waiters registered until all links have completed so a
+	 * firmware that sends an early delete_resp before unmap followed
+	 * by a second identical delete_resp after unmap does not log a
+	 * spurious missing-waiter warning while tearing down remaining links.
 	 */
-	links = ahsta->links_map;
 	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
 		if (!test_bit(link_id, registered))
 			continue;
@@ -492,12 +510,20 @@ int ath12k_peer_mlo_link_peers_delete(struct ath12k_vif *ahvif, struct ath12k_st
 		ar = arvif->ar;
 
 		ret = ath12k_wait_for_peer_delete_done(ar, &waits[link_id]);
-		ath12k_peer_delete_wait_unregister(ar, &waits[link_id]);
 		if (ret) {
 			err_ret = ret;
 			continue;
 		}
 		ar->num_peers--;
+	}
+
+	/* Phase 3: unregister all waiters after all links have completed. */
+	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
+		if (!test_bit(link_id, registered))
+			continue;
+
+		arvif = wiphy_dereference(ah->hw->wiphy, ahvif->link[link_id]);
+		ath12k_peer_delete_wait_unregister(arvif->ar, &waits[link_id]);
 	}
 
 	return err_ret;
