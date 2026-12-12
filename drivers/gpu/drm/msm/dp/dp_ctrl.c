@@ -1875,7 +1875,8 @@ static int msm_dp_ctrl_link_train_1_2(struct msm_dp_ctrl_private *ctrl,
 
 static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
 			struct msm_dp_panel *panel,
-			int *training_step)
+			int *training_step,
+			enum drm_dp_phy *training_phy)
 {
 	int i;
 	int ret = 0;
@@ -1920,8 +1921,11 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
 		ret = msm_dp_ctrl_link_train_1_2(ctrl, panel, training_step, dp_phy);
 		msm_dp_ctrl_clear_training_pattern(ctrl, panel, dp_phy);
 
-		if (ret)
+		if (ret) {
+			if (training_phy)
+				*training_phy = dp_phy;
 			break;
+		}
 	}
 
 	if (ret) {
@@ -1932,6 +1936,8 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
 
 	ret = msm_dp_ctrl_link_train_1_2(ctrl, panel, training_step, DP_PHY_DPRX);
 	if (ret) {
+		if (training_phy)
+			*training_phy = DP_PHY_DPRX;
 		drm_dbg_dp(ctrl->drm_dev,
 			   "link training on sink failed. ret=%d\n", ret);
 		goto end;
@@ -1945,7 +1951,8 @@ end:
 
 static int msm_dp_ctrl_setup_main_link(struct msm_dp_ctrl_private *ctrl,
 			struct msm_dp_panel *panel,
-			int *training_step)
+			int *training_step,
+			enum drm_dp_phy *training_phy)
 {
 	int ret = 0;
 
@@ -1960,7 +1967,7 @@ static int msm_dp_ctrl_setup_main_link(struct msm_dp_ctrl_private *ctrl,
 	 * a link training pattern, we have to first do soft reset.
 	 */
 
-	ret = msm_dp_ctrl_link_train(ctrl, panel, training_step);
+	ret = msm_dp_ctrl_link_train(ctrl, panel, training_step, training_phy);
 
 	return ret;
 }
@@ -2310,7 +2317,7 @@ static int msm_dp_ctrl_link_maintenance(struct msm_dp_ctrl_private *ctrl,
 	ctrl->link->phy_params.p_level = 0;
 	ctrl->link->phy_params.v_level = 0;
 
-	ret = msm_dp_ctrl_setup_main_link(ctrl, panel, &training_step);
+	ret = msm_dp_ctrl_setup_main_link(ctrl, panel, &training_step, NULL);
 	if (ret)
 		goto end;
 
@@ -2658,9 +2665,11 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
 		return rc;
 
 	while (--link_train_max_retries) {
+		enum drm_dp_phy training_phy = DP_PHY_DPRX;
+
 		prev_params = *params;
 		training_step = DP_TRAINING_NONE;
-		rc = msm_dp_ctrl_setup_main_link(ctrl, panel, &training_step);
+		rc = msm_dp_ctrl_setup_main_link(ctrl, panel, &training_step, &training_phy);
 		if (rc == 0) {
 			/* training completed successfully */
 			break;
@@ -2678,7 +2687,7 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
 			 * Gating the retry on it therefore skipped the entire
 			 * rate/lane fallback on those boards.
 			 */
-			if (drm_dp_dpcd_read_link_status(ctrl->aux, link_status) < 0)
+			if (drm_dp_dpcd_read_phy_link_status(ctrl->aux, training_phy, link_status) < 0)
 				break;
 
 			rc = msm_dp_ctrl_link_rate_down_shift(ctrl);
@@ -2701,7 +2710,7 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
 			}
 		} else if (training_step == DP_TRAINING_2) {
 			/* link train_2 failed; same reasoning as above */
-			if (drm_dp_dpcd_read_link_status(ctrl->aux, link_status) < 0)
+			if (drm_dp_dpcd_read_phy_link_status(ctrl->aux, training_phy, link_status) < 0)
 				break;
 
 			if (!drm_dp_clock_recovery_ok(link_status,
@@ -2716,7 +2725,8 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
 			}
 
 			/* stop link training before start re training  */
-			msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
+			if (training_phy == DP_PHY_DPRX)
+				msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
 		}
 
 		/*
@@ -2779,7 +2789,7 @@ static int msm_dp_ctrl_link_retrain(struct msm_dp_ctrl_private *ctrl,
 {
 	int training_step = DP_TRAINING_NONE;
 
-	return msm_dp_ctrl_setup_main_link(ctrl, panel, &training_step);
+	return msm_dp_ctrl_setup_main_link(ctrl, panel, &training_step, NULL);
 }
 
 static void msm_dp_ctrl_config_msa(struct msm_dp_ctrl_private *ctrl,
