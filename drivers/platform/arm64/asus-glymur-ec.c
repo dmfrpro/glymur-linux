@@ -499,6 +499,14 @@ static const struct hwmon_chip_info asus_ec_hwmon_chip_info = {
 	.info	= asus_ec_hwmon_info,
 };
 
+static int asus_glymur_ec_modern_standby(struct asus_ec *ec, u8 val)
+{
+	guard(mutex)(&ec->lock);
+
+	return i2c_smbus_write_byte_data(ec->client,
+					 ASUS_QCOM_EC_MODERN_STANDBY_CMD, val);
+}
+
 static int asus_glymur_ec_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -534,6 +542,11 @@ static int asus_glymur_ec_probe(struct i2c_client *client)
 
 	dev_dbg(dev, "ASUS Zenbook EC version %u.%u.%u\n", major, minor, patch);
 
+	/* A failed exit on resume leaves the fans off, even across reboots. */
+	ret = asus_glymur_ec_modern_standby(ec, ASUS_QCOM_EC_MODERN_STANDBY_EXIT);
+	if (ret < 0)
+		dev_warn(dev, "Failed to exit EC standby on probe: %d\n", ret);
+
 	ret = asus_ec_apply_fan_profile(ec);
 	if (ret < 0)
 		dev_warn(dev, "EC fan profile request failed: %d\n", ret);
@@ -556,14 +569,6 @@ static int asus_glymur_ec_probe(struct i2c_client *client)
 	return 0;
 }
 
-static int asus_glymur_ec_modern_standby(struct asus_ec *ec, u8 val)
-{
-	guard(mutex)(&ec->lock);
-
-	return i2c_smbus_write_byte_data(ec->client,
-					 ASUS_QCOM_EC_MODERN_STANDBY_CMD, val);
-}
-
 static int asus_glymur_ec_suspend(struct device *dev)
 {
 	return asus_glymur_ec_modern_standby(dev_get_drvdata(dev),
@@ -573,9 +578,15 @@ static int asus_glymur_ec_suspend(struct device *dev)
 static int asus_glymur_ec_resume(struct device *dev)
 {
 	struct asus_ec *ec = dev_get_drvdata(dev);
+	unsigned int delay_ms;
 	int ret;
 
 	ret = asus_glymur_ec_modern_standby(ec, ASUS_QCOM_EC_MODERN_STANDBY_EXIT);
+	/* The EC may not answer yet, and giving up here leaves the fans off. */
+	for (delay_ms = 20; ret < 0 && delay_ms <= 160; delay_ms *= 2) {
+		msleep(delay_ms);
+		ret = asus_glymur_ec_modern_standby(ec, ASUS_QCOM_EC_MODERN_STANDBY_EXIT);
+	}
 	if (ret < 0)
 		return ret;
 
