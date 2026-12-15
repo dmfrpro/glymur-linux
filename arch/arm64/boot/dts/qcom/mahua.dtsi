@@ -186,6 +186,11 @@
 	phys = <&pcie3b_phy>;
 };
 
+&pcie5 {
+	/* thermal_aoss_6 does not exist here */
+	/delete-property/ qcom,pcie-recalibration-thermal-zones;
+};
+
 &pcie5_phy {
 	clocks = <&gcc GCC_PCIE_PHY_5_AUX_CLK>,
 		 <&gcc GCC_PCIE_5_CFG_AHB_CLK>,
