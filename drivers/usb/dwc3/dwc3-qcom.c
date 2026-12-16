@@ -22,6 +22,7 @@
 #include <linux/usb/typec_altmode.h>
 #include <linux/usb/typec_dp.h>
 #include <linux/usb/typec_mux.h>
+#include <linux/workqueue.h>
 #include "core.h"
 #include "glue.h"
 
@@ -94,6 +95,12 @@ struct dwc3_qcom {
 	/* protects dp_active, dp_only and mux_deferred */
 	struct mutex		pipe_clk_lock;
 	struct typec_mux_dev	*mux;
+	/* protects wake_rh_primary, wake_rh_shared and rh_wake_disabled */
+	struct mutex		rh_wake_lock;
+	struct delayed_work	rh_wake_work;
+	struct usb_device	*wake_rh_primary;
+	struct usb_device	*wake_rh_shared;
+	bool			rh_wake_disabled;
 	struct icc_path		*icc_path_ddr;
 	struct icc_path		*icc_path_apps;
 
@@ -543,30 +550,119 @@ static irqreturn_t qcom_dwc3_resume_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+#define DWC3_QCOM_RH_WAKE_MS	1500
+
+static void dwc3_qcom_rh_wake_drop(struct dwc3_qcom *qcom)
+{
+#ifdef CONFIG_USB
+	struct usb_device *rh_primary, *rh_shared;
+
+	scoped_guard(mutex, &qcom->rh_wake_lock) {
+		rh_primary = qcom->wake_rh_primary;
+		rh_shared = qcom->wake_rh_shared;
+		qcom->wake_rh_primary = NULL;
+		qcom->wake_rh_shared = NULL;
+	}
+
+	if (rh_shared) {
+		pm_runtime_put(&rh_shared->dev);
+		usb_put_dev(rh_shared);
+	}
+	if (rh_primary) {
+		pm_runtime_put(&rh_primary->dev);
+		usb_put_dev(rh_primary);
+	}
+#endif
+}
+
+static void dwc3_qcom_rh_wake_work(struct work_struct *work)
+{
+	struct dwc3_qcom *qcom = container_of(work, struct dwc3_qcom,
+					      rh_wake_work.work);
+
+	dwc3_qcom_rh_wake_drop(qcom);
+}
+
+static void dwc3_qcom_rh_wake_start(struct dwc3_qcom *qcom)
+{
+#ifdef CONFIG_USB
+	struct dwc3 *dwc = &qcom->dwc;
+	struct usb_hcd *hcd;
+
+	if (!dwc3_qcom_is_host(qcom))
+		return;
+
+	hcd = platform_get_drvdata(dwc->xhci);
+	if (!hcd)
+		return;
+
+	guard(mutex)(&qcom->rh_wake_lock);
+	if (qcom->rh_wake_disabled)
+		return;
+
+	if (!qcom->wake_rh_primary && hcd->self.root_hub) {
+		qcom->wake_rh_primary = usb_get_dev(hcd->self.root_hub);
+		pm_runtime_get(&qcom->wake_rh_primary->dev);
+	}
+	if (!qcom->wake_rh_shared && hcd->shared_hcd &&
+	    hcd->shared_hcd->self.root_hub) {
+		qcom->wake_rh_shared = usb_get_dev(hcd->shared_hcd->self.root_hub);
+		pm_runtime_get(&qcom->wake_rh_shared->dev);
+	}
+
+	if (qcom->wake_rh_primary || qcom->wake_rh_shared)
+		mod_delayed_work(system_percpu_wq, &qcom->rh_wake_work,
+				 msecs_to_jiffies(DWC3_QCOM_RH_WAKE_MS));
+#endif
+}
+
+static void dwc3_qcom_rh_wake_disable(struct dwc3_qcom *qcom)
+{
+	scoped_guard(mutex, &qcom->rh_wake_lock)
+		qcom->rh_wake_disabled = true;
+
+	cancel_delayed_work_sync(&qcom->rh_wake_work);
+	dwc3_qcom_rh_wake_drop(qcom);
+}
+
+static void dwc3_qcom_rh_wake_enable(struct dwc3_qcom *qcom)
+{
+	guard(mutex)(&qcom->rh_wake_lock);
+	qcom->rh_wake_disabled = false;
+}
+
 static int dwc3_qcom_mux_set(struct typec_mux_dev *mux,
 			     struct typec_mux_state *state)
 {
 	struct dwc3_qcom *qcom = typec_mux_get_drvdata(mux);
 	bool dp = state->mode >= TYPEC_STATE_MODAL && state->alt &&
 		  state->alt->svid == USB_TYPEC_DP_SID;
+	bool connected = state->mode != TYPEC_STATE_SAFE;
 
-	guard(mutex)(&qcom->pipe_clk_lock);
-
-	if (state->mode == TYPEC_STATE_SAFE) {
-		qcom->dp_active = false;
-	} else if (dp) {
-		if (state->mode == TYPEC_DP_STATE_C ||
-		    state->mode == TYPEC_DP_STATE_E)
-			qcom->dp_only = true;
-		else if (!qcom->dp_active)
+	scoped_guard(mutex, &qcom->pipe_clk_lock) {
+		if (!connected) {
+			qcom->dp_active = false;
+		} else if (dp) {
+			if (state->mode == TYPEC_DP_STATE_C ||
+			    state->mode == TYPEC_DP_STATE_E)
+				qcom->dp_only = true;
+			else if (!qcom->dp_active)
+				qcom->dp_only = false;
+			qcom->dp_active = true;
+		} else if (!qcom->dp_active) {
 			qcom->dp_only = false;
-		qcom->dp_active = true;
-	} else if (!qcom->dp_active) {
-		qcom->dp_only = false;
+		}
+
+		if (!qcom->mux_deferred)
+			dwc3_qcom_update_pipe_clk(qcom);
 	}
 
-	if (!qcom->mux_deferred)
-		dwc3_qcom_update_pipe_clk(qcom);
+	if (connected) {
+		dwc3_qcom_rh_wake_start(qcom);
+	} else {
+		cancel_delayed_work_sync(&qcom->rh_wake_work);
+		dwc3_qcom_rh_wake_drop(qcom);
+	}
 
 	return 0;
 }
@@ -752,6 +848,11 @@ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_rol
 	if (qcom->current_role == next_role)
 		return;
 
+	if (next_role != USB_ROLE_HOST) {
+		cancel_delayed_work_sync(&qcom->rh_wake_work);
+		dwc3_qcom_rh_wake_drop(qcom);
+	}
+
 	if (pm_runtime_resume_and_get(qcom->dev)) {
 		dev_dbg(qcom->dev, "Failed to resume device\n");
 		return;
@@ -897,6 +998,12 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	if (ret)
 		goto clk_disable;
 
+	ret = devm_mutex_init(dev, &qcom->rh_wake_lock);
+	if (ret)
+		goto clk_disable;
+
+	INIT_DELAYED_WORK(&qcom->rh_wake_work, dwc3_qcom_rh_wake_work);
+
 	qcom->dwc.glue_ops = &dwc3_qcom_glue_ops;
 
 	qcom->dwc.dev = dev;
@@ -948,6 +1055,7 @@ static void dwc3_qcom_remove(struct platform_device *pdev)
 		dwc3_qcom_defer_mux(qcom);
 		typec_mux_unregister(qcom->mux);
 	}
+	dwc3_qcom_rh_wake_disable(qcom);
 	dwc3_core_remove(&qcom->dwc);
 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
 	dwc3_qcom_interconnect_exit(qcom);
@@ -962,6 +1070,7 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
 	int ret;
 
 	dwc3_qcom_defer_mux(qcom);
+	dwc3_qcom_rh_wake_disable(qcom);
 
 	ret = dwc3_pm_suspend(&qcom->dwc);
 	if (ret)
@@ -977,6 +1086,7 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
 
 undefer:
 	dwc3_qcom_undefer_mux(qcom);
+	dwc3_qcom_rh_wake_enable(qcom);
 	return ret;
 }
 
@@ -995,6 +1105,7 @@ static int dwc3_qcom_pm_resume(struct device *dev)
 	ret = dwc3_pm_resume(&qcom->dwc);
 
 	dwc3_qcom_undefer_mux(qcom);
+	dwc3_qcom_rh_wake_enable(qcom);
 
 	return ret;
 }
