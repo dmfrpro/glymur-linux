@@ -19,6 +19,7 @@
 #include <linux/rpmb.h>
 #include <linux/string.h>
 #include <linux/list.h>
+#include <scsi/scsi_proto.h>
 #include <scsi/scsi_dbg.h>
 #include <ufs/ufshcd.h>
 #include <linux/unaligned.h>
