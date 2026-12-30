@@ -375,11 +375,20 @@ int msm_dp_bridge_init(struct msm_dp *msm_dp_display, struct drm_device *dev,
 	return 0;
 }
 
+/*
+ * RGB colorimetries the VSC SDP can signal; the stream is sent as RGB except
+ * for YCbCr 4:2:0-only modes, which keep their own colorimetry.
+ */
+#define MSM_DP_COLORSPACES	(BIT(DRM_MODE_COLORIMETRY_OPRGB) | \
+				 BIT(DRM_MODE_COLORIMETRY_DCI_P3_RGB_D65) | \
+				 BIT(DRM_MODE_COLORIMETRY_BT2020_RGB))
+
 /* connector initialization */
 struct drm_connector *msm_dp_drm_connector_init(struct msm_dp *msm_dp_display,
 					    struct drm_encoder *encoder)
 {
 	struct drm_connector *connector = NULL;
+	int ret;
 
 	connector = drm_bridge_connector_init(msm_dp_display->drm_dev, encoder);
 	if (IS_ERR(connector))
@@ -387,6 +396,19 @@ struct drm_connector *msm_dp_drm_connector_init(struct msm_dp *msm_dp_display,
 
 	if (!msm_dp_display->is_edp)
 		drm_connector_attach_dp_subconnector_property(connector);
+
+	/*
+	 * HDR: userspace sets the colorimetry and the HDR static metadata,
+	 * sent as a VSC SDP and an HDR infoframe SDP; msm_dp_atomic_check()
+	 * validates them.
+	 */
+	drm_connector_attach_hdr_output_metadata_property(connector);
+
+	ret = drm_mode_create_dp_colorspace_property(connector, MSM_DP_COLORSPACES);
+	if (!ret)
+		ret = drm_connector_attach_colorspace_property(connector);
+	if (ret)
+		drm_warn(msm_dp_display->drm_dev, "no Colorspace property: %d\n", ret);
 
 	return connector;
 }

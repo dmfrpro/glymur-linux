@@ -143,6 +143,9 @@ static int class_function_sdw_add_peripheral(struct snd_pcm_substream *substream
 
 	snd_sdw_params_to_config(substream, params, &sconfig, &pconfig);
 
+	if (sdca_asoc_dai_is_pdm(drv->function, dai))
+		sconfig.type = SDW_STREAM_PDM;
+
 	/*
 	 * FIXME: As also noted in sdca_asoc_get_port(), currently only
 	 * a single unshared port is supported for each DAI.
@@ -214,8 +217,16 @@ static int class_function_set_jack(struct snd_soc_component *component,
 {
 	struct class_function_drv *drv = snd_soc_component_get_drvdata(component);
 	struct sdca_class_drv *core = drv->core;
+	int ret;
 
-	return sdca_jack_set_jack(core->irq_info, jack);
+	ret = sdca_jack_set_jack(core->irq_info, jack);
+	if (ret)
+		return ret;
+
+	if (core->ops && core->ops->set_jack)
+		return core->ops->set_jack(core, jack);
+
+	return 0;
 }
 
 /*

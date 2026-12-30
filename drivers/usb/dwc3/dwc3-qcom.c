@@ -550,7 +550,7 @@ static irqreturn_t qcom_dwc3_resume_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-#define DWC3_QCOM_RH_WAKE_MS	1500
+#define DWC3_QCOM_RH_WAKE_MS	3000
 
 static void dwc3_qcom_rh_wake_drop(struct dwc3_qcom *qcom)
 {

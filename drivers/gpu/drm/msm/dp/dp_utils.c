@@ -51,7 +51,7 @@ u8 msm_dp_utils_get_g1_value(u8 data)
 	return ret_data;
 }
 
-u8 msm_dp_utils_calculate_parity(u32 data)
+static u8 msm_dp_utils_calculate_parity_nibbles(u32 data, u8 num_nibbles)
 {
 	u8 x0 = 0;
 	u8 x1 = 0;
@@ -59,9 +59,8 @@ u8 msm_dp_utils_calculate_parity(u32 data)
 	u8 iData = 0;
 	u8 i = 0;
 	u8 parity_byte;
-	u8 num_byte = (data & 0xFF00) > 0 ? 8 : 2;
 
-	for (i = 0; i < num_byte; i++) {
+	for (i = 0; i < num_nibbles; i++) {
 		iData = (data >> i * 4) & 0xF;
 
 		ci = iData ^ x1;
@@ -74,7 +73,18 @@ u8 msm_dp_utils_calculate_parity(u32 data)
 	return parity_byte;
 }
 
-void msm_dp_utils_pack_sdp_header(struct dp_sdp_header *sdp_header, u32 header_buff[2])
+u8 msm_dp_utils_calculate_parity(u32 data)
+{
+	return msm_dp_utils_calculate_parity_nibbles(data, (data & 0xFF00) ? 8 : 2);
+}
+
+/* SDP payload parity covers four bytes, including any zero padding. */
+u8 msm_dp_utils_calculate_parity32(u32 data)
+{
+	return msm_dp_utils_calculate_parity_nibbles(data, 8);
+}
+
+void msm_dp_utils_pack_sdp_header(const struct dp_sdp_header *sdp_header, u32 header_buff[2])
 {
 	header_buff[0] = FIELD_PREP(HEADER_0_MASK, sdp_header->HB0) |
 		FIELD_PREP(PARITY_0_MASK, msm_dp_utils_calculate_parity(sdp_header->HB0)) |

@@ -159,12 +159,32 @@ static void drm_bridge_connector_handle_hpd(struct drm_bridge_connector *drm_bri
 {
 	struct drm_connector *connector = &drm_bridge_connector->base;
 	struct drm_device *dev = connector->dev;
+	enum drm_connector_status old_status;
+	u64 old_epoch_counter;
+	bool old_has_edid;
 
 	mutex_lock(&dev->mode_config.mutex);
+	old_status = connector->status;
+	old_epoch_counter = READ_ONCE(connector->epoch_counter);
+	old_has_edid = !!READ_ONCE(connector->edid_blob_ptr);
 	connector->status = status;
 	mutex_unlock(&dev->mode_config.mutex);
 
 	drm_bridge_connector_hpd_notify(connector, status);
+
+	/*
+	 * On USB-C a sink's IRQ_HPD arrives as one more "connected". That is a
+	 * request to the source, not a hotplug: userspace would read every
+	 * connector again, and a sink that keeps asking (e.g. because its link
+	 * is off or damaged) would keep the compositor blocked in those reads.
+	 * Another sink changes the status or, when its EDID is read, the epoch.
+	 */
+	if (of_machine_is_compatible("asus,zenbook-a16-ux3607oa") &&
+	    connector->connector_type == DRM_MODE_CONNECTOR_DisplayPort &&
+	    status == connector_status_connected && old_status == status &&
+	    READ_ONCE(connector->epoch_counter) == old_epoch_counter &&
+	    !!READ_ONCE(connector->edid_blob_ptr) == old_has_edid)
+		return;
 
 	drm_kms_helper_connector_hotplug_event(connector);
 }

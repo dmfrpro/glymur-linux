@@ -6487,6 +6487,10 @@ int ath12k_mac_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 					 */
 					continue;
 
+				/* no vdev, see below */
+				if (!arvif->ar)
+					continue;
+
 				ret = ath12k_mac_set_key(arvif->ar, cmd, arvif,
 							 arsta, key);
 				if (ret)
@@ -6500,6 +6504,13 @@ int ath12k_mac_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 		arvif = arsta->arvif;
 		if (WARN_ON(!arvif))
 			return -EINVAL;
+
+		/* The vdev could not be created again: the firmware crashed
+		 * once more during the restart. There is no peer to set a key
+		 * for, and the next restart sets it.
+		 */
+		if (!arvif->ar)
+			return cmd == SET_KEY ? -ENOLINK : 0;
 
 		ret = ath12k_mac_set_key(arvif->ar, cmd, arvif, arsta, key);
 		if (ret)

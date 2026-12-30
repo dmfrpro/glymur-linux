@@ -26,6 +26,9 @@ struct msm_dp {
 
 	struct msm_dp_audio *msm_dp_audio;
 	bool psr_supported;
+
+	/* SDPs were rewritten while the stream runs: flush them with the next frame */
+	bool sdp_flush_pending;
 };
 
 int msm_dp_display_get_modes(struct msm_dp *msm_dp_display);

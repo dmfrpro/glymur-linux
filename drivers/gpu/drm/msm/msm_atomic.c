@@ -186,21 +186,16 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state)
 {
 	struct msm_drm_private *priv = dev->dev_private;
 	struct msm_kms *kms = priv->kms;
-	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
-	struct drm_crtc *crtc;
 	int i, ret = 0;
 
-	/*
-	 * FIXME: stop setting allow_modeset and move this check to the DPU
-	 * driver.
-	 */
-	for_each_oldnew_crtc_in_state(state, crtc, old_crtc_state,
-				      new_crtc_state, i) {
-		if ((old_crtc_state->ctm && !new_crtc_state->ctm) ||
-		    (!old_crtc_state->ctm && new_crtc_state->ctm)) {
-			new_crtc_state->mode_changed = true;
-			state->allow_modeset = true;
-		}
+	/* HDR metadata and colorimetry changes of DP connectors may need a modeset */
+	for (i = 0; kms && i < ARRAY_SIZE(kms->dp); i++) {
+		if (!kms->dp[i])
+			continue;
+
+		ret = msm_dp_atomic_check(kms->dp[i], state);
+		if (ret)
+			return ret;
 	}
 
 	if (kms && kms->funcs && kms->funcs->check_mode_changed)
@@ -230,6 +225,7 @@ void msm_atomic_commit_tail(struct drm_atomic_commit *state)
 	struct drm_crtc *async_crtc = NULL;
 	unsigned crtc_mask = get_crtc_mask(state);
 	bool async = can_do_async(state, &async_crtc);
+	int i;
 
 	trace_msm_atomic_commit_tail_start(async, crtc_mask);
 
@@ -259,6 +255,11 @@ void msm_atomic_commit_tail(struct drm_atomic_commit *state)
 	drm_atomic_helper_commit_modeset_disables(dev, state);
 	drm_atomic_helper_commit_planes(dev, state, 0);
 	drm_atomic_helper_commit_modeset_enables(dev, state);
+
+	/* New HDR metadata for running DP streams, flushed with this frame */
+	for (i = 0; i < ARRAY_SIZE(kms->dp); i++)
+		if (kms->dp[i])
+			msm_dp_atomic_update(kms->dp[i], state);
 
 	if (async) {
 		struct msm_pending_timer *timer =

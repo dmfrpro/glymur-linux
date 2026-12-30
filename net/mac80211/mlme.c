@@ -6332,6 +6332,9 @@ bool ieee80211_assoc_config_link(struct ieee80211_mgd_assoc_data *assoc_data,
 							    link_sta);
 
 			bss_conf->eht_support = link_sta->pub->eht_cap.has_eht;
+			bss_conf->eht_disable_mcs15 = bss_conf->eht_support &&
+				u8_get_bits(elems->eht_operation->params,
+					    IEEE80211_EHT_OPER_MCS15_DISABLE);
 			bss_conf->epcs_support = bss_conf->eht_support &&
 				!!(elems->eht_cap->fixed.mac_cap_info[0] &
 				   IEEE80211_EHT_MAC_CAP0_EPCS_PRIO_ACCESS);
@@ -6345,12 +6348,14 @@ bool ieee80211_assoc_config_link(struct ieee80211_mgd_assoc_data *assoc_data,
 				ieee80211_epcs_teardown(sdata);
 		} else {
 			bss_conf->eht_support = false;
+			bss_conf->eht_disable_mcs15 = false;
 			bss_conf->epcs_support = false;
 		}
 	} else {
 		bss_conf->he_support = false;
 		bss_conf->twt_requester = false;
 		bss_conf->eht_support = false;
+		bss_conf->eht_disable_mcs15 = false;
 		bss_conf->epcs_support = false;
 	}
 

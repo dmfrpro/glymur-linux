@@ -118,6 +118,7 @@
 			function = LED_FUNCTION_MICMUTE;
 			color = <LED_COLOR_ID_ORANGE>;
 			gpios = <&tlmm 98 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "audio-micmute";
 			default-state = "off";
 			panic-indicator;
 		};
@@ -1046,9 +1047,6 @@
 &swr0 {
 	status = "okay";
 
-	/* Prevention trial only: keep the speaker bus out of runtime suspend. */
-	qcom,keep-runtime-active;
-
 	/* WSA8845, left woofer */
 	left_woofer: speaker@0,0 {
 		compatible = "sdw20217020400";
@@ -1076,9 +1074,6 @@
 
 &swr3 {
 	status = "okay";
-
-	/* Prevention trial only: keep the speaker bus out of runtime suspend. */
-	qcom,keep-runtime-active;
 
 	/* WSA8845, right woofer */
 	right_woofer: speaker@0,0 {
@@ -1453,6 +1448,9 @@
 };
 
 &usb_mp {
+	/* An idle high-speed device on the Type-A port drops off the bus in L1 */
+	snps,usb2-lpm-disable;
+
 	status = "okay";
 };
 
@@ -2284,4 +2282,9 @@
 
 &cam_mclk4_default {
 	drive-strength = <6>;
+};
+
+&gcc {
+	protected-clocks = <GCC_QUPV3_OOB_M_AHB_CLK>,
+			   <GCC_QUPV3_OOB_S0_CLK>;
 };

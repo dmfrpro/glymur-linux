@@ -422,8 +422,11 @@ transfer_done:
 				phy_calibrate(aux->phy);
 		}
 		/* reset aux if link is in connected state */
-		if (msm_dp_aux_is_link_connected(msm_dp_aux))
+		if (msm_dp_aux_is_sink_present(msm_dp_aux)) {
 			msm_dp_aux_reset(aux);
+			dev_info_ratelimited(aux->dev, "AUX transfer failed (%zd), channel reset\n",
+					     ret);
+		}
 	} else {
 		aux->retry_cnt = 0;
 		switch (aux->aux_error_num) {
@@ -660,6 +663,8 @@ void msm_dp_aux_hpd_intr_disable(struct drm_dp_aux *msm_dp_aux)
 	reg &= ~DP_DP_HPD_INT_MASK;
 	msm_dp_write_aux(aux, REG_DP_DP_HPD_INT_MASK,
 		     reg & DP_DP_HPD_INT_MASK);
+	/* Flush posted write before callers synchronize_irq() */
+	msm_dp_read_aux(aux, REG_DP_DP_HPD_INT_MASK);
 }
 
 u32 msm_dp_aux_get_hpd_intr_status(struct drm_dp_aux *msm_dp_aux)
@@ -681,6 +686,19 @@ u32 msm_dp_aux_get_hpd_intr_status(struct drm_dp_aux *msm_dp_aux)
 	 * are pending.
 	 */
 	return isr & (mask | ~DP_DP_HPD_INT_MASK);
+}
+
+/*
+ * The controller's HPD state only follows its own HPD pin. With USB-C alt mode
+ * HPD arrives through the bridge chain and that state always reads 0, so also
+ * look at whether transfers are enabled, which follows plug and unplug.
+ */
+bool msm_dp_aux_is_sink_present(struct drm_dp_aux *msm_dp_aux)
+{
+	struct msm_dp_aux_private *aux =
+		container_of(msm_dp_aux, struct msm_dp_aux_private, msm_dp_aux);
+
+	return READ_ONCE(aux->enable_xfers) || msm_dp_aux_is_link_connected(msm_dp_aux);
 }
 
 u32 msm_dp_aux_is_link_connected(struct drm_dp_aux *msm_dp_aux)

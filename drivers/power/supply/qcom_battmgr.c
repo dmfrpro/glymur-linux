@@ -1114,6 +1114,13 @@ static int qcom_battmgr_usb_x1e80100_update(struct qcom_battmgr *battmgr,
 	unsigned int prop;
 	int ret;
 
+	/*
+	 * The battery status owns usb.online. Some firmware always answers 0
+	 * to USB_ONLINE, and storing that makes the next status raise an event.
+	 */
+	if (psp == POWER_SUPPLY_PROP_ONLINE)
+		return qcom_battmgr_bat_sc8280xp_update(battmgr, psp);
+
 	if (psp >= ARRAY_SIZE(x1e80100_usb_prop_map))
 		return -EINVAL;
 

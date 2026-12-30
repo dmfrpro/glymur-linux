@@ -109,6 +109,12 @@
 #define SWRM_MCP_FRAME_CTRL_BANK_ADDR(m)		(0x101C + 0x40 * (m))
 #define SWRM_MCP_FRAME_CTRL_BANK_COL_CTRL_BMSK			GENMASK(2, 0)
 #define SWRM_MCP_FRAME_CTRL_BANK_ROW_CTRL_BMSK			GENMASK(7, 3)
+#define SWRM_MCP_FRAME_CTRL_BANK_CLK_DIV_BMSK			GENMASK(10, 8)
+#define SWRM_MCP_FRAME_CTRL_BANK_SSP_PERIOD_BMSK		GENMASK(23, 16)
+#define SWRM_INPUT_CLK_HZ					19200000
+#define SWRM_SSP_RATE_HZ					4000
+#define SWRM_SSP_PERIOD(rows, cols) \
+	(SWRM_INPUT_CLK_HZ / ((rows) * (cols) * SWRM_SSP_RATE_HZ) - 1)
 #define SWRM_MCP_BUS_CTRL					0x1044
 #define SWRM_MCP_BUS_CLK_START					BIT(1)
 #define SWRM_MCP_CFG_ADDR					0x1048
@@ -234,6 +240,8 @@ struct qcom_swrm_ctrl {
 	u32 ee;
 	unsigned int version;
 	int wake_irq;
+	/* wake_irq mask/unmask lock */
+	struct mutex wake_irq_lock;
 	int num_din_ports;
 	int num_dout_ports;
 	int nports;
@@ -252,6 +260,7 @@ struct qcom_swrm_ctrl {
 	u32 slave_status;
 	u32 wr_fifo_depth;
 	bool clock_stop_not_supported;
+	bool sleep_forced;
 	/* Per-Slave SCP_ADDRPAGE1/2 shadow; -1 = unknown. */
 	s16 page1_cache[SDW_MAX_DEVICES + 1];
 	s16 page2_cache[SDW_MAX_DEVICES + 1];
@@ -724,6 +733,8 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
 	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
 	struct sdw_slave *slave, *_s;
 	struct sdw_slave_id id;
+	bool clock_stop_not_supported = false;
+	bool enumerated = false;
 	u32 val1, val2;
 	bool found;
 	u64 addr;
@@ -749,14 +760,14 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
 			((u64)buf1[0] << 40);
 
 		sdw_extract_slave_id(bus, addr, &id);
+		enumerated = true;
 		found = false;
-		ctrl->clock_stop_not_supported = false;
 		/* Now compare with entries */
 		list_for_each_entry_safe(slave, _s, &bus->slaves, node) {
 			if (sdw_compare_devid(slave, id) == 0) {
 				qcom_swrm_set_slave_dev_num(bus, slave, i);
 				if (slave->prop.clk_stop_mode1)
-					ctrl->clock_stop_not_supported = true;
+					clock_stop_not_supported = true;
 
 				found = true;
 				break;
@@ -769,8 +780,26 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
 		}
 	}
 
+	/* keep the last value while no device is present */
+	if (enumerated)
+		ctrl->clock_stop_not_supported = clock_stop_not_supported;
+
 	complete(&ctrl->enumeration);
 	return 0;
+}
+
+static void qcom_swrm_mask_wake_irq(struct qcom_swrm_ctrl *ctrl)
+{
+	guard(mutex)(&ctrl->wake_irq_lock);
+	if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
+		disable_irq_nosync(ctrl->wake_irq);
+}
+
+static void qcom_swrm_unmask_wake_irq(struct qcom_swrm_ctrl *ctrl)
+{
+	guard(mutex)(&ctrl->wake_irq_lock);
+	if (irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
+		enable_irq(ctrl->wake_irq);
 }
 
 static irqreturn_t qcom_swrm_wake_irq_handler(int irq, void *dev_id)
@@ -787,10 +816,8 @@ static irqreturn_t qcom_swrm_wake_irq_handler(int irq, void *dev_id)
 		return ret;
 	}
 
-	if (ctrl->wake_irq > 0) {
-		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
-			disable_irq_nosync(ctrl->wake_irq);
-	}
+	if (ctrl->wake_irq > 0)
+		qcom_swrm_mask_wake_irq(ctrl);
 
 	pm_runtime_mark_last_busy(ctrl->dev);
 	pm_runtime_put_autosuspend(ctrl->dev);
@@ -1034,6 +1061,10 @@ static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
 	/* Clear Rows and Cols */
 	val = FIELD_PREP(SWRM_MCP_FRAME_CTRL_BANK_ROW_CTRL_BMSK, ctrl->rows_index);
 	val |= FIELD_PREP(SWRM_MCP_FRAME_CTRL_BANK_COL_CTRL_BMSK, ctrl->cols_index);
+	if (ctrl->mm_role == QCOM_SWRM_MM_PRIMARY)
+		val |= FIELD_PREP(SWRM_MCP_FRAME_CTRL_BANK_SSP_PERIOD_BMSK,
+				  SWRM_SSP_PERIOD(ctrl->bus.params.row,
+						  ctrl->bus.params.col));
 
 	ret = reset_control_reset(ctrl->audio_cgcr);
 	if (ret)
@@ -1042,6 +1073,11 @@ static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
 	ret = ctrl->reg_write(ctrl, SWRM_MCP_FRAME_CTRL_BANK_ADDR(0), val);
 	if (ret)
 		return ret;
+	if (ctrl->mm_role == QCOM_SWRM_MM_PRIMARY) {
+		ret = ctrl->reg_write(ctrl, SWRM_MCP_FRAME_CTRL_BANK_ADDR(1), val);
+		if (ret)
+			return ret;
+	}
 
 	/* Enable Auto enumeration */
 	ret = ctrl->reg_write(ctrl, SWRM_ENUMERATOR_CFG_ADDR, 1);
@@ -1166,6 +1202,34 @@ static enum sdw_command_response qcom_swrm_xfer_msg(struct sdw_bus *bus,
 	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
 	int ret, i, len;
 
+	/*
+	 * HW never asserts SPECIAL_CMD_ID_FINISHED for broadcasts here;
+	 * fan out to a unicast per enumerated slave.
+	 */
+	if (ctrl->mm_role == QCOM_SWRM_MM_PRIMARY && msg->dev_num == SDW_BROADCAST_DEV_NUM &&
+	    (msg->addr == SDW_SCP_FRAMECTRL_B0 ||
+	     msg->addr == SDW_SCP_FRAMECTRL_B1)) {
+		struct sdw_slave *slave;
+		enum sdw_command_response resp;
+		u16 orig_dev_num = msg->dev_num;
+
+		list_for_each_entry(slave, &bus->slaves, node) {
+			if (slave->dev_num == SDW_ENUM_DEV_NUM ||
+			    slave->dev_num >= SDW_BROADCAST_DEV_NUM)
+				continue;
+
+			msg->dev_num = slave->dev_num;
+			resp = qcom_swrm_xfer_msg(bus, msg);
+			if (resp != SDW_CMD_OK) {
+				msg->dev_num = orig_dev_num;
+				return resp;
+			}
+		}
+
+		msg->dev_num = orig_dev_num;
+		return SDW_CMD_OK;
+	}
+
 	if (msg->page) {
 		if (ctrl->page1_cache[msg->dev_num] != msg->addr_page1) {
 			ret = qcom_swrm_cmd_fifo_wr_cmd(ctrl, msg->addr_page1,
@@ -1226,6 +1290,14 @@ static int qcom_swrm_pre_bank_switch(struct sdw_bus *bus)
 
 	if (ctrl->peer_ctrl)
 		ctrl->peer_ctrl->reg_write(ctrl->peer_ctrl, reg, val);
+
+	if (ctrl->mm_role == QCOM_SWRM_MM_PRIMARY) {
+		u32p_replace_bits(&val, 0,
+				  SWRM_MCP_FRAME_CTRL_BANK_CLK_DIV_BMSK);
+		u32p_replace_bits(&val,
+				  SWRM_SSP_PERIOD(bus->params.row, bus->params.col),
+				  SWRM_MCP_FRAME_CTRL_BANK_SSP_PERIOD_BMSK);
+	}
 
 	return ctrl->reg_write(ctrl, reg, val);
 }
@@ -1969,6 +2041,7 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	ctrl->dev = dev;
 	dev_set_drvdata(&pdev->dev, ctrl);
 	mutex_init(&ctrl->port_lock);
+	mutex_init(&ctrl->wake_irq_lock);
 	init_completion(&ctrl->broadcast);
 	init_completion(&ctrl->enumeration);
 
@@ -2088,12 +2161,6 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
-	/* Test-only prevention workaround; userspace can restore power/control. */
-	if (of_machine_is_compatible("asus,zenbook-a16-ux3607oa") &&
-	    of_property_read_bool(dev->of_node, "qcom,keep-runtime-active")) {
-		pm_runtime_forbid(dev);
-		dev_info(dev, "runtime autosuspend disabled for audio prevention trial\n");
-	}
 
 #ifdef CONFIG_DEBUG_FS
 	ctrl->debugfs = debugfs_create_dir("qualcomm-sdw", ctrl->bus.debugfs);
@@ -2158,7 +2225,7 @@ static void qcom_swrm_remove(struct platform_device *pdev)
 	clk_disable_unprepare(ctrl->hclk);
 }
 
-static int __maybe_unused swrm_runtime_resume(struct device *dev)
+static int swrm_runtime_resume(struct device *dev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
 	bool wake_irq_disabled = false;
@@ -2173,6 +2240,7 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 		return ret;
 
 	if (ctrl->wake_irq > 0) {
+		guard(mutex)(&ctrl->wake_irq_lock);
 		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq))) {
 			disable_irq_nosync(ctrl->wake_irq);
 			wake_irq_disabled = true;
@@ -2211,9 +2279,17 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 			goto err_clk;
 
 		qcom_swrm_program_mm_sync(ctrl);
-		/* dependent was resumed first via the device link */
-		if (ctrl->mm_role == QCOM_SWRM_MM_PRIMARY && ctrl->peer_ctrl)
-			qcom_swrm_program_mm_sync(ctrl->peer_ctrl);
+		/*
+		 * The dependent is resumed first, through the device link or
+		 * by system resume. Its hclk is still off if that failed.
+		 */
+		if (ctrl->mm_role == QCOM_SWRM_MM_PRIMARY && ctrl->peer_ctrl) {
+			if (pm_runtime_status_suspended(ctrl->peer_ctrl->dev))
+				dev_err(ctrl->dev,
+					"multi-master peer not resumed, MM_SYNC skipped\n");
+			else
+				qcom_swrm_program_mm_sync(ctrl->peer_ctrl);
+		}
 
 		if (ctrl->version == SWRM_VERSION_1_7_0) {
 			ctrl->reg_write(ctrl, SWRM_LINK_MANAGER_EE, ctrl->ee);
@@ -2267,11 +2343,11 @@ err_clk:
 	dev_err(dev, "runtime resume failed: %d\n", ret);
 	clk_disable_unprepare(ctrl->hclk);
 	if (wake_irq_disabled)
-		enable_irq(ctrl->wake_irq);
+		qcom_swrm_unmask_wake_irq(ctrl);
 	return ret;
 }
 
-static int __maybe_unused swrm_runtime_suspend(struct device *dev)
+static int swrm_runtime_suspend(struct device *dev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
 	u32 intr_mask = ctrl->intr_mask;
@@ -2316,10 +2392,8 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 
 	usleep_range(300, 305);
 
-	if (ctrl->wake_irq > 0) {
-		if (irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
-			enable_irq(ctrl->wake_irq);
-	}
+	if (ctrl->wake_irq > 0)
+		qcom_swrm_unmask_wake_irq(ctrl);
 
 	return 0;
 
@@ -2335,8 +2409,66 @@ restore_intr_mask:
 	return ret;
 }
 
+static int swrm_suspend(struct device *dev)
+{
+	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+	struct sdw_master_runtime *m_rt;
+	bool stream_prepared = false;
+	int ret;
+
+	if (ctrl->mm_role == QCOM_SWRM_MM_DEPENDENT) {
+		/* no bus of its own; the primary is suspended first */
+		if (!ctrl->peer_ctrl || !ctrl->peer_ctrl->sleep_forced)
+			return 0;
+	} else {
+		/* a deprepared stream gets its ports programmed again by prepare */
+		scoped_guard(mutex, &ctrl->bus.bus_lock)
+			list_for_each_entry(m_rt, &ctrl->bus.m_rt_list, bus_node)
+				if (m_rt->stream->state >= SDW_STREAM_PREPARED &&
+				    m_rt->stream->state <= SDW_STREAM_DISABLED)
+					stream_prepared = true;
+
+		if (ctrl->clock_stop_not_supported || stream_prepared)
+			return 0;
+	}
+
+	/* even if runtime suspended, to disable runtime PM from here on */
+	ret = pm_runtime_force_suspend(dev);
+	if (ret)
+		return ret;
+
+	ctrl->sleep_forced = true;
+
+	return 0;
+}
+
+static int swrm_resume(struct device *dev)
+{
+	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+	int ret;
+
+	if (ctrl->sleep_forced) {
+		ctrl->sleep_forced = false;
+		ret = pm_runtime_force_resume(dev);
+		if (ret)
+			return ret;
+	}
+
+	if (ctrl->wake_irq > 0) {
+		synchronize_irq(ctrl->wake_irq);
+		/* a runtime resume masks it under the same lock */
+		guard(mutex)(&ctrl->wake_irq_lock);
+		if (pm_runtime_status_suspended(dev) &&
+		    irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
+			enable_irq(ctrl->wake_irq);
+	}
+
+	return 0;
+}
+
 static const struct dev_pm_ops swrm_dev_pm_ops = {
-	SET_RUNTIME_PM_OPS(swrm_runtime_suspend, swrm_runtime_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(swrm_suspend, swrm_resume)
+	RUNTIME_PM_OPS(swrm_runtime_suspend, swrm_runtime_resume, NULL)
 };
 
 static const struct of_device_id qcom_swrm_of_match[] = {
@@ -2358,7 +2490,7 @@ static struct platform_driver qcom_swrm_driver = {
 	.driver = {
 		.name	= "qcom-soundwire",
 		.of_match_table = qcom_swrm_of_match,
-		.pm = &swrm_dev_pm_ops,
+		.pm = pm_ptr(&swrm_dev_pm_ops),
 	}
 };
 module_platform_driver(qcom_swrm_driver);
